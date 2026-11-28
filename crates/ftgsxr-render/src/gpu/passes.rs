@@ -10,7 +10,9 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use bevy::render::render_resource::{BufferDescriptor, BufferUsages};
-use ftgsxr_core::{Camera, DMat3, DMat4, DVec3, Mat3, SH_BINDINGS, TrimMode, Vec3};
+use ftgsxr_core::{
+    Camera, DMat3, DMat4, DVec3, Mat3, RenderConventions, SH_BINDINGS, TrimMode, Vec3,
+};
 
 use super::device::SplatDevice;
 use super::error::RenderError;
@@ -23,7 +25,7 @@ use super::inputs::{
 };
 use super::model::{MODEL_UNIFORM_BYTES, sh_ranges};
 use super::sort::{RadixSort, SORT_BLOCK};
-use super::tier::QualityTier;
+use super::tier::{QualityTier, SortKey};
 
 /// `cull.wgsl`: stages 2 and 3 (§1.4).
 pub(crate) const CULL_WGSL: &str = include_str!("shaders/cull.wgsl");
@@ -68,7 +70,7 @@ const INSTANCE_BYTES: usize = 176; // Q-373
 /// Instances sit 256 bytes apart, the largest uniform offset alignment wgpu allows.
 const INSTANCE_STRIDE: usize = 256;
 /// The frame's uniform block (`cull.wgsl`'s `Frame`).
-const FRAME_BYTES: usize = 240;
+const FRAME_BYTES: usize = 256;
 /// One cull view in the frame block (`cull.wgsl`'s `ViewCam`).
 const VIEW_BYTES: usize = 96;
 /// The cull reads seven model buffers and the SH array's `SH_BINDINGS` SH ranges (Q-377),
@@ -267,9 +269,15 @@ impl SplatPasses {
             bind_group_layouts: &[Some(&size_layout)],
             immediate_size: 0,
         });
+        // E8: `cull.wgsl`'s key, k̄ (0) or `Depth16`'s k̄₁₆ (1, D-33).
+        let key16 = match tier.sort_key {
+            SortKey::Depth32 => 0u32,
+            SortKey::Depth16 => 1,
+        };
         let constants = [
             ("RECORD_MODE", f64::from(mode.shader_value())),
             ("SORT_BLOCK", f64::from(SORT_BLOCK)),
+            ("KEY16", f64::from(key16)),
         ];
         let pipeline = |times: &mut CompileTimes,
                         label: &'static str,
@@ -434,7 +442,8 @@ impl SplatPasses {
             RecordMode::PerView => camera_center(&cull_views[0].camera),
             RecordMode::Shared | RecordMode::SharedHalf => sort_pose.origin,
         };
-        let frame_block = frame_uniform(cull_views, frame.capacity(), sort_pose);
+        let frame_block =
+            frame_uniform(cull_views, frame.capacity(), sort_pose, key16_range(models));
         let frame_uniform = self.uniform_buffer("ftgsxr frame uniform", &frame_block);
 
         // Stage 1: splat dispatches first, then centers (Q-78).
@@ -1546,9 +1555,43 @@ fn instance_uniform(
     out
 }
 
+/// E8's `Depth16` range for one frame (§1.4 stage 1, D-5) as `cull.wgsl` reads it: the
+/// bit patterns lo and hi and the shift s of `ftgsxr_core::sort_key16`, for the smallest
+/// `near` and the largest `far` of the instances drawing splats (E6's defaults without
+/// one). Computed whatever the tier's key; only a `Depth16` cull reads it.
+// Q-474
+fn key16_range(models: &[ModelDraw]) -> [u32; 3] {
+    let defaults = RenderConventions::default();
+    let (near, far) = models
+        .iter()
+        .filter(|d| matches!(d.mode, RenderMode::Splats | RenderMode::Both { .. }))
+        .map(|d| (d.model.conventions.near, d.model.conventions.far))
+        .reduce(|(n0, f0), (n1, f1)| (n0.min(n1), f0.max(f1)))
+        .unwrap_or((defaults.near, defaults.far));
+    key16_bits(near, far)
+}
+
+/// `ftgsxr_core::sort_key16`'s range for `near` and `far` (E8, Q-474): hi = bits(f) for
+/// f = min(`far`, 128 m), lo = bits(`near`) kept at or below hi, and s the least shift that
+/// fits hi − lo in 16 bits.
+// Q-474
+fn key16_bits(near: f32, far: f32) -> [u32; 3] {
+    let f = far.min(128.0);
+    let hi = if f > 0.0 { f.to_bits() } else { 0 };
+    let lo = if near > 0.0 { near.to_bits() } else { 0 }.min(hi);
+    let s = (u32::BITS - (hi - lo).leading_zeros()).saturating_sub(16);
+    [lo, hi, s]
+}
+
 /// The frame's uniform block (`cull.wgsl`'s `Frame`): up to two cull views as R_w, t_w,
-/// W, f, c, H in float32 (E6), their count, C and the shared sort pose (D-4).
-fn frame_uniform(views: &[ViewParams], capacity: u32, sort_pose: &SortPose) -> [u8; FRAME_BYTES] {
+/// W, f, c, H in float32 (E6), their count, C, `Depth16`'s range (lo, hi, s; E8) and the
+/// shared sort pose (D-4).
+fn frame_uniform(
+    views: &[ViewParams],
+    capacity: u32,
+    sort_pose: &SortPose,
+    key16: [u32; 3],
+) -> [u8; FRAME_BYTES] {
     let mut out = [0u8; FRAME_BYTES];
     let mut b = Block {
         bytes: &mut out,
@@ -1571,12 +1614,18 @@ fn frame_uniform(views: &[ViewParams], capacity: u32, sort_pose: &SortPose) -> [
         }
         b.at = start + VIEW_BYTES;
     }
+    let [key_lo, key_hi, key_shift] = key16;
     b.u32(views.len() as u32);
     b.u32(capacity);
     b.at += 8;
     b.vec3(sort_pose.origin);
     b.at += 4;
     b.vec3(sort_pose.forward);
+    b.at += 4;
+    // A whole vec4 word of its own (#226).
+    b.u32(key_lo);
+    b.u32(key_hi);
+    b.u32(key_shift);
     debug_assert_eq!(b.at + 4, FRAME_BYTES);
     out
 }
@@ -2004,6 +2053,43 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
         assert_eq!(camera_center(&cam), Vec3::new(1.0, 2.0, 3.0));
     }
 
+    /// The cull's k̄₁₆ from `key16_bits`, as `cull.wgsl`'s `sort_key` computes it, equals
+    /// `ftgsxr_core::sort_key16`, the CPU oracle, for E6's defaults, a nearer far plane,
+    /// several near planes and the degenerate ranges of Q-474.
+    #[test]
+    fn key16_bits_give_the_core_key() {
+        let shader = |depth: f32, [lo, hi, s]: [u32; 3]| {
+            if !(depth > 0.0) {
+                return (hi - lo) >> s;
+            }
+            (hi - depth.to_bits().clamp(lo, hi)) >> s
+        };
+        assert_eq!(key16_bits(0.01, 1e10), [0x3C23_D70A, 0x4300_0000, 11]);
+        let depths = [
+            1e-6, 0.005, 0.01, 0.3, 1.0, 1.5, 7.25, 64.0, 100.0, 128.0, 500.0, 1e9,
+        ];
+        for (near, far) in [
+            (0.01, 1e10),
+            (0.01, 64.0),
+            (0.2, 1e10),
+            (1.0, 1.0 + 1.0 / 256.0),
+            (0.0, 1e10),
+            (-1.0, 50.0),
+            (200.0, 1e10),
+            (0.01, -5.0),
+        ] {
+            let bits = key16_bits(near, far);
+            for d in depths {
+                let want = ftgsxr_core::sort_key16(d, near, far).map(u32::from);
+                assert_eq!(
+                    Some(shader(d, bits)),
+                    want,
+                    "depth {d}, planes {near}, {far}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn frame_uniform_lays_out_the_views_and_the_sort_pose() {
         let mut w2c = DMat4::IDENTITY;
@@ -2026,7 +2112,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
             origin: Vec3::new(7.0, 8.0, 9.0),
             forward: Vec3::new(0.0, 0.0, 1.0),
         };
-        let bytes = frame_uniform(&[view], 1000, &pose);
+        let bytes = frame_uniform(&[view], 1000, &pose, [0x3C23_D70A, 0x4300_0000, 11]);
         let f = |at: usize| f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
         let u = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
         // R_w = I as three 16-byte columns.
@@ -2039,5 +2125,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
         assert_eq!([u(192), u(196)], [1, 1000]);
         assert_eq!([f(208), f(212), f(216)], [7.0, 8.0, 9.0]);
         assert_eq!([f(224), f(228), f(232)], [0.0, 0.0, 1.0]);
+        // E8's `Depth16` range (lo, hi, s), a vec4 word after the sort pose.
+        assert_eq!([u(240), u(244), u(248)], [0x3C23_D70A, 0x4300_0000, 11]);
     }
 }

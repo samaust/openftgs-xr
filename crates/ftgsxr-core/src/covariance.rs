@@ -169,18 +169,43 @@ pub fn alpha_at(
 }
 
 /// E8's key k̄ = 2³² − 1 − bits(z) for a finite depth z > 0, `None` otherwise: the CPU
-/// oracle of the cull shader's key (Q-2).
-// Q-2
+/// oracle of the cull shader's `Depth32` key (§2.1, D-33).
+// D-33
 pub fn sort_key(depth: f32) -> Option<u32> {
     // A positive finite float32's bit pattern orders as an unsigned integer, so ascending k̄
     // is far to near.
     (depth.is_finite() && depth > 0.0).then(|| u32::MAX - depth.to_bits())
 }
 
-/// The `Depth16` tier's key: the top 16 bits of k̄ (E8, Q-2).
-// Q-2
-pub fn sort_key16(key: u32) -> u16 {
-    (key >> 16) as u16
+/// The far end of E8's `Depth16` range: f = min(`far`, 128 m).
+const KEY16_FAR_M: f32 = 128.0;
+
+/// E8's `Depth16` range for `near` and `far`, as bit patterns and shift (lo, hi, s): hi =
+/// bits(f) with f = min(`far`, 128 m), lo = bits(`near`), and s the least shift with
+/// (hi − lo) >> s < 2¹⁶. The cull shader's range is `ftgsxr-render`'s copy of this one.
+// Q-474: a `near` ≤ 0 (or NaN) reads as lo = 0 and an f ≤ 0 as hi = 0, and lo is kept at
+// or below hi, so a range that E6's planes leave empty keys every depth 0 rather than
+// underflowing.
+pub(crate) fn key16_range(near: f32, far: f32) -> (u32, u32, u32) {
+    let f = far.min(KEY16_FAR_M);
+    let hi = if f > 0.0 { f.to_bits() } else { 0 };
+    let lo = if near > 0.0 { near.to_bits() } else { 0 }.min(hi);
+    let s = (u32::BITS - (hi - lo).leading_zeros()).saturating_sub(16);
+    (lo, hi, s)
+}
+
+/// E8's `Depth16` key k̄₁₆ = (bits(f) − bits(clamp(z, `near`, f))) >> s over
+/// [`near`, min(`far`, 128 m)], s the least shift that fits it in 16 bits; `None` where
+/// `sort_key` is `None`. Ascending k̄₁₆ is far to near, and every depth at or beyond f is
+/// key 0. With several instances the frame's `near` is their smallest and its `far` their
+/// largest (D-5). The CPU oracle of the cull shader's `Depth16` key (§2.1, D-33).
+// D-33
+pub fn sort_key16(depth: f32, near: f32, far: f32) -> Option<u16> {
+    sort_key(depth)?;
+    let (lo, hi, s) = key16_range(near, far);
+    // The clamp on the bit patterns, which order as the positive depths do.
+    let z = depth.to_bits().clamp(lo, hi);
+    Some(((hi - z) >> s) as u16)
 }
 
 /// E13's occlusion weight w_occ of a fragment at depth `z_f` in the depth camera against the

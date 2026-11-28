@@ -38,13 +38,13 @@ pub(crate) fn histogram_bytes(capacity: u32) -> u64 {
     u64::from(capacity.div_ceil(SORT_BLOCK).max(1)) * RADIX * 4
 }
 
-/// The digits' shifts, least significant first: four 8-bit passes over k̄, or the top two
-/// for `Depth16` (E8, D-33). Both counts are even, so the sorted pairs end in pair 0,
-/// where they started.
+/// The digits' shifts, least significant first: four 8-bit passes over k̄, or two over
+/// bits 0–15, where the cull writes `Depth16`'s k̄₁₆ (E8, §1.4 stage 4, D-33). Both counts
+/// are even, so the sorted pairs end in pair 0, where they started.
 fn shifts(key: SortKey) -> &'static [u32] {
     match key {
         SortKey::Depth32 => &[0, 8, 16, 24],
-        SortKey::Depth16 => &[16, 24],
+        SortKey::Depth16 => &[0, 8],
     }
 }
 
@@ -308,7 +308,7 @@ mod tests {
         let (got_keys, got_payloads) = sort_on_gpu(dev, key, keys, capacity);
         let expected = match key {
             SortKey::Depth32 => stable_order(keys, |k| k),
-            SortKey::Depth16 => stable_order(keys, |k| k >> 16),
+            SortKey::Depth16 => stable_order(keys, |k| k & 0xffff),
         };
         assert_eq!(got_payloads, expected, "{key:?}, {} keys", keys.len());
         let moved: Vec<u32> = expected.iter().map(|&i| keys[i as usize]).collect();
@@ -355,13 +355,16 @@ mod tests {
         check(&dev, SortKey::Depth32, &keys, 50_000);
     }
 
-    /// `Depth16` sorts by the top 16 bits only, stably (E8).
+    /// `Depth16` sorts by bits 0–15 only, stably (E8, §1.4 stage 4): random high bits do
+    /// not move a key, and the few values of the low 16 bits repeat across blocks.
     #[test]
     #[ignore = "gpu"]
-    fn gpu_radix_sort_depth16_orders_by_the_top_16_bits() {
+    fn gpu_radix_sort_depth16_orders_by_the_low_16_bits() {
         let dev = SplatDevice::headless().expect("a graphics adapter for the gpu lane");
         let mut rng = Rng(16);
-        let keys: Vec<u32> = (0..100_000).map(|_| rng.next() & 0x00ff_ffff).collect();
+        let keys: Vec<u32> = (0..100_000)
+            .map(|_| (rng.next() & 0xffff_0000) | (rng.next() & 0x0fff))
+            .collect();
         check(&dev, SortKey::Depth16, &keys, 100_000);
     }
 

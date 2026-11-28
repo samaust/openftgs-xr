@@ -4,7 +4,8 @@
 
 use ftgsxr_core::{GpuLayoutOptions, HalfFields};
 
-/// E8's key width: the full float32 depth bits, or their top 16 bits (Q-2's `sort_key16`).
+/// E8's key width: k̄, the full float32 depth bits (`ftgsxr_core::sort_key`), or k̄₁₆, the
+/// depth's bits offset from min(`far`, 128 m) in 16 bits (`ftgsxr_core::sort_key16`, D-33).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SortKey {
     /// 32-bit keys, four 8-bit radix passes (§1.4 stage 4).

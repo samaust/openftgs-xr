@@ -145,7 +145,7 @@ fn find(records: &[SharedRecordView], used: &mut [bool], want: Vec3) -> Option<u
 /// shared-center record layouts. Each row visible in either eye has one record, whose μ^S
 /// is the oracle's (E1, E5) within 10⁻⁵, whose Σ^S is within 10⁻⁴ relative (2⁻¹¹ more
 /// under `half_records`, D-12), whose color and σ_eff are the midpoint's (E4, E2) within
-/// half precision's 2⁻¹¹ relative plus float32's 10⁻⁵, and whose key is `sort_key` (Q-2)
+/// half precision's 2⁻¹¹ relative plus float32's 10⁻⁵, and whose key is `sort_key` (D-33)
 /// of a depth within 10⁻⁵ of the oracle's forward depth at the sort pose. In per-view
 /// mode `shared` is empty.
 #[test]
