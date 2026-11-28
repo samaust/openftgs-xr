@@ -2059,7 +2059,8 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
     #[test]
     fn key16_bits_give_the_core_key() {
         let shader = |depth: f32, [lo, hi, s]: [u32; 3]| {
-            if !(depth > 0.0) {
+            // `cull.wgsl`'s `!(depth > 0.0)`: not positive, or NaN.
+            if depth.is_nan() || depth <= 0.0 {
                 return (hi - lo) >> s;
             }
             (hi - depth.to_bits().clamp(lo, hi)) >> s
