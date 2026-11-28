@@ -6,8 +6,8 @@
 //! `r4-random` at log-uniform random depths and `r4-repeated` over 1000 distinct depths,
 //! 10⁶ rows each, every row visible from the runner's camera (the origin, looking along
 //! +z, f = 400 px, 800 × 800 px). It pushes them into `dv/`; the device checks them
-//! with `ftgsxr_app::sort_check` (Q-146): the order, the stability, `Depth16`'s top 16
-//! bits and the dispatch arguments, and prints the verdict. Prerequisites: `dv_support`'s.
+//! with `ftgsxr_app::sort_check` (Q-146): the order, the stability, `Depth16`'s k̄₁₆ (E8)
+//! and the dispatch arguments, and prints the verdict. Prerequisites: `dv_support`'s.
 
 use crate::dv_support;
 
