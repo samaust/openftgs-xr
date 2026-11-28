@@ -1555,6 +1555,9 @@ fn instance_uniform(
     out
 }
 
+/// The far end of E8's `Depth16` range: f = min(`far`, 128 m).
+const KEY16_FAR_M: f32 = 128.0;
+
 /// E8's `Depth16` range for one frame (§1.4 stage 1, D-5) as `cull.wgsl` reads it: the
 /// bit patterns lo and hi and the shift s of `ftgsxr_core::sort_key16`, for the smallest
 /// `near` and the largest `far` of the instances drawing splats (E6's defaults without
@@ -1576,7 +1579,7 @@ fn key16_range(models: &[ModelDraw]) -> [u32; 3] {
 /// fits hi − lo in 16 bits.
 // Q-474
 fn key16_bits(near: f32, far: f32) -> [u32; 3] {
-    let f = far.min(128.0);
+    let f = far.min(KEY16_FAR_M);
     let hi = if f > 0.0 { f.to_bits() } else { 0 };
     let lo = if near > 0.0 { near.to_bits() } else { 0 }.min(hi);
     let s = (u32::BITS - (hi - lo).leading_zeros()).saturating_sub(16);

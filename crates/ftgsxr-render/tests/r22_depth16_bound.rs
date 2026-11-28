@@ -55,7 +55,7 @@ fn kitchen_1m() -> PathBuf {
 
 /// The stage-space rotation of a camera (looking along −z with y up) that looks along
 /// `forward` with y up.
-fn look_at(forward: Vec3) -> Quat {
+fn look_rotation(forward: Vec3) -> Quat {
     let back = -forward.normalize();
     let right = Vec3::Y.cross(back).normalize();
     let up = back.cross(right);
@@ -88,7 +88,7 @@ fn shots(model: &Model) -> Vec<Shot> {
             let eye = center + distance.map_or(offset, |d| d * offset.normalize());
             let camera = Camera::from_stage_pose(
                 eye,
-                look_at(center - eye),
+                look_rotation(center - eye),
                 Fov::Vertical {
                     radians: FOV_DEG.to_radians(),
                 },
@@ -120,6 +120,7 @@ fn renderer(model: &Model, key: SortKey) -> (HeadlessRenderer, ModelId) {
     (r, id)
 }
 
+/// `shot`'s render by `r` over black (Q-476).
 fn render(r: &mut (HeadlessRenderer, ModelId), shot: &Shot) -> RenderImage {
     r.0.render(&[(r.1, Pose::IDENTITY)], &shot.camera, shot.tau, [0.0; 3])
         .unwrap_or_else(|e| panic!("{} {}: {e}", shot.set, shot.k))

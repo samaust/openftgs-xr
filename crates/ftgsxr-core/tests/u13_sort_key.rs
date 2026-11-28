@@ -61,7 +61,8 @@ fn check_order(depths: &[f32]) -> Result<(), TestCaseError> {
             "k̄₁₆ {a} at depth {d0} > {b} at the nearer depth {d1}"
         );
     }
-    for (_, d) in &planes {
+    // Every depth at or beyond 128 m, inside the planes or beyond `FAR`, has key 0.
+    for (_, d) in &keyed {
         if *d >= 128.0 {
             prop_assert_eq!(key16(*d), 0, "depth {}", d);
         }
@@ -120,6 +121,23 @@ fn u13_key16_takes_the_planes_it_is_given() {
     let far = 1.0 + 2f32.powi(-8);
     assert_eq!(sort_key16(1.0, 1.0, far), Some(0x8000));
     assert_eq!(sort_key16(far, 1.0, far), Some(0));
+    // Q-474's empty or crossed ranges. A near plane ≤ 0 reads as lo = 0: the range from 0
+    // to bits(128) = 0x4300_0000 needs 31 bits, s = 15. The smallest positive float32 (bits
+    // 1) keys (0x4300_0000 − 1) >> 15, and 1 m (0x4300_0000 − 0x3F80_0000) >> 15.
+    let tiny = f32::from_bits(1);
+    assert_eq!(sort_key16(tiny, 0.0, FAR), Some(0x85FF));
+    assert_eq!(sort_key16(tiny, -1.0, FAR), Some(0x85FF));
+    assert_eq!(sort_key16(1.0, 0.0, FAR), Some(0x0700));
+    // A near plane beyond f, or a far plane ≤ 0, leaves an empty range: every depth is 0.
+    for (near, far) in [(200.0, FAR), (0.01, -5.0), (0.01, 0.0)] {
+        for d in [1e-6, 0.01, 1.0, 150.0, 1e9] {
+            assert_eq!(
+                sort_key16(d, near, far),
+                Some(0),
+                "depth {d}, planes {near}, {far}"
+            );
+        }
+    }
 }
 
 #[test]

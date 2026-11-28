@@ -125,7 +125,7 @@ fn check_r9_in(p: &str, tier: QualityTier, label: &str) {
     check_items(&format!("R9_{p}{label} per view"), &per_view, false);
     assert!(
         psnr >= MIN_MODE_PSNR,
-        "R9_{p}: the PSNR between the modes is {psnr:.2} dB, under {MIN_MODE_PSNR} dB"
+        "R9_{p}{label}: the PSNR between the modes is {psnr:.2} dB, under {MIN_MODE_PSNR} dB"
     );
 }
 
