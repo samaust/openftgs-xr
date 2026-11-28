@@ -6,8 +6,9 @@
 //! openftgs's reference renders of the same eyes, and the PSNR between the two modes, the
 //! minimum over items, is ≥ 40 dB (calibrated). The minima are reported on standard error.
 //! An added check (#720) runs the mode-to-mode comparison with the conformance tier and
-//! `half_records` set, judged between the modes only; another (#866, Q-475) runs R-9 in
-//! `quest-low`, P5's per-view renders left out of the tier for its SH cap.
+//! `half_records` set, judged between the modes only; another (#866, #871, Q-475) runs R-9
+//! in `quest-low` on all ten probes, P5's per-view renders judged against openftgs's
+//! reference of `R9_P5`'s eyes at `sh_degree` 1 (`R9_P5_deg1`), the tier's SH cap.
 
 use crate::probe_support;
 
@@ -19,9 +20,10 @@ use probe_support::{check_items, probe};
 /// R-9's calibrated bound on the PSNR between the two modes.
 const MIN_MODE_PSNR: f64 = 40.0;
 
-/// Probe `p`'s R-9 request, `probes/R9_<p>.request.json` (Q-415).
-fn r9_request(p: &str) -> RenderRequest {
-    let path = fixtures_dir().join(format!("probes/R9_{p}.request.json"));
+/// The R-9 request `name`, `probes/<name>.request.json`: `R9_<p>` for probe `p` (Q-415),
+/// or `R9_P5_deg1` (Q-475).
+fn r9_request(name: &str) -> RenderRequest {
+    let path = fixtures_dir().join(format!("probes/{name}.request.json"));
     let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     read_request(&bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
@@ -34,12 +36,12 @@ struct Pair {
     shared: [RenderImage; 2],
 }
 
-/// Every eye pair of `R9_<p>` (items `<id>L` then `<id>R`, Q-415) rendered from probe
-/// `p`'s model at the identity pose, at the pair's τ over the request's background, in
-/// both modes by one renderer of `tier`.
-fn render_pairs(p: &str, tier: QualityTier) -> Vec<Pair> {
+/// Every eye pair of the R-9 request `name` (items `<id>L` then `<id>R`, Q-415) rendered
+/// from probe `p`'s model, loaded at the request's `sh_degree`, at the identity pose, at the
+/// pair's τ over the request's background, in both modes by one renderer of `tier`.
+fn render_pairs(p: &str, name: &str, tier: QualityTier) -> Vec<Pair> {
     let (model, _) = probe(p);
-    let request = r9_request(p);
+    let request = r9_request(name);
     let mut renderer = HeadlessRenderer::new(tier).expect("an adapter");
     let id = renderer
         .load(&model, request.sh_degree)
@@ -53,16 +55,16 @@ fn render_pairs(p: &str, tier: QualityTier) -> Vec<Pair> {
             let (l, r) = (&pair[0], &pair[1]);
             assert!(
                 l.id.ends_with('L') && r.id.ends_with('R'),
-                "{p}: {} {}",
+                "{name}: {} {}",
                 l.id,
                 r.id
             );
-            assert_eq!(l.timestamp, r.timestamp, "{p}: one τ per pair");
+            assert_eq!(l.timestamp, r.timestamp, "{name}: one τ per pair");
             let eyes = [l.camera, r.camera];
             let mut render = |sort| {
                 renderer
                     .render_stereo(&instances, &eyes, l.timestamp, request.background, sort)
-                    .unwrap_or_else(|e| panic!("{p} {}: {e}", l.id))
+                    .unwrap_or_else(|e| panic!("{name} {}: {e}", l.id))
             };
             Pair {
                 ids: [l.id.clone(), r.id.clone()],
@@ -93,15 +95,16 @@ fn mode_psnr(label: &str, pairs: &[Pair]) -> f64 {
     min.0
 }
 
-/// R-9 on probe `p` in the `conformance` tier.
+/// R-9 on probe `p` in the `conformance` tier, against `R9_<p>`.
 fn check_r9(p: &str) {
-    check_r9_in(p, QualityTier::conformance(), "");
+    check_r9_in(p, &format!("R9_{p}"), QualityTier::conformance(), "");
 }
 
-/// R-9 on probe `p` in `tier`, its labels suffixed with `label`.
-fn check_r9_in(p: &str, tier: QualityTier, label: &str) {
-    let pairs = render_pairs(p, tier);
-    let references = reference_render(&format!("R9_{p}"));
+/// R-9 on probe `p` in `tier` with the R-9 request `name` and openftgs's reference renders
+/// of it, its labels suffixed with `label`.
+fn check_r9_in(p: &str, name: &str, tier: QualityTier, label: &str) {
+    let pairs = render_pairs(p, name, tier);
+    let references = reference_render(name);
     let per_view: Vec<(String, RenderImage, RenderImage)> = pairs
         .iter()
         .flat_map(|pair| (0..2).map(move |k| (pair, k)))
@@ -110,7 +113,7 @@ fn check_r9_in(p: &str, tier: QualityTier, label: &str) {
             let reference = references
                 .iter()
                 .find(|(rid, _)| rid == id)
-                .unwrap_or_else(|| panic!("R9_{p}: no reference for {id}"))
+                .unwrap_or_else(|| panic!("{name}: no reference for {id}"))
                 .1
                 .clone();
             (id.clone(), pair.per_view[k].clone(), reference)
@@ -119,13 +122,13 @@ fn check_r9_in(p: &str, tier: QualityTier, label: &str) {
     assert_eq!(
         per_view.len(),
         references.len(),
-        "R9_{p}: one reference per item"
+        "{name}: one reference per item"
     );
-    let psnr = mode_psnr(&format!("R9_{p}{label}"), &pairs);
-    check_items(&format!("R9_{p}{label} per view"), &per_view, false);
+    let psnr = mode_psnr(&format!("{name}{label}"), &pairs);
+    check_items(&format!("{name}{label} per view"), &per_view, false);
     assert!(
         psnr >= MIN_MODE_PSNR,
-        "R9_{p}{label}: the PSNR between the modes is {psnr:.2} dB, under {MIN_MODE_PSNR} dB"
+        "{name}{label}: the PSNR between the modes is {psnr:.2} dB, under {MIN_MODE_PSNR} dB"
     );
 }
 
@@ -214,7 +217,7 @@ fn gpu_r09_shared_center_stereo_against_per_view_with_half_records() {
     for p in ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9", "P10"] {
         let psnr = mode_psnr(
             &format!("R9_{p} half records"),
-            &render_pairs(p, tier.clone()),
+            &render_pairs(p, &format!("R9_{p}"), tier.clone()),
         );
         if psnr.is_nan() || psnr < MIN_MODE_PSNR {
             failures.push(format!("R9_{p}: {psnr:.2} dB"));
@@ -228,23 +231,21 @@ fn gpu_r09_shared_center_stereo_against_per_view_with_half_records() {
 }
 
 // #866: R-9 in `quest-low` (`Depth16`'s k̄₁₆, D-4's shared center with half Σ^S records,
-// the SH cap 1 and half storage): the bound between the modes on every probe, and the
-// per-view tier on every probe but P5, whose degree-3 color the tier's cap of 1 removes
-// (§1.12; R-10 bounds the cap).
+// the SH cap 1 and half storage): the bound between the modes and the per-view tier on every
+// probe; P5's degree-3 color is judged against openftgs's reference of its eyes rendered at
+// the cap's degree, `R9_P5_deg1` (§1.12; #871, as R-10's `R10_deg2`, Q-70).
 // Q-475
 #[test]
 #[ignore = "gpu"]
 fn gpu_r09_shared_center_stereo_in_quest_low() {
     let _layer = layer_messages(); // R-16, Q-105
     for p in ["P1", "P2", "P3", "P4", "P6", "P7", "P8", "P9", "P10"] {
-        check_r9_in(p, QualityTier::quest_low(), " quest-low");
+        check_r9_in(
+            p,
+            &format!("R9_{p}"),
+            QualityTier::quest_low(),
+            " quest-low",
+        );
     }
-    let psnr = mode_psnr(
-        "R9_P5 quest-low",
-        &render_pairs("P5", QualityTier::quest_low()),
-    );
-    assert!(
-        psnr >= MIN_MODE_PSNR,
-        "R9_P5 quest-low: the PSNR between the modes is {psnr:.2} dB, under {MIN_MODE_PSNR} dB"
-    );
+    check_r9_in("P5", "R9_P5_deg1", QualityTier::quest_low(), " quest-low"); // Q-475
 }
