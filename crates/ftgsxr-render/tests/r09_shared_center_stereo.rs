@@ -6,7 +6,8 @@
 //! openftgs's reference renders of the same eyes, and the PSNR between the two modes, the
 //! minimum over items, is ≥ 40 dB (calibrated). The minima are reported on standard error.
 //! An added check (#720) runs the mode-to-mode comparison with the conformance tier and
-//! `half_records` set, judged between the modes only.
+//! `half_records` set, judged between the modes only; another (#866, Q-475) runs R-9 in
+//! `quest-low`, P5's per-view renders left out of the tier for its SH cap.
 
 use crate::probe_support;
 
@@ -94,7 +95,12 @@ fn mode_psnr(label: &str, pairs: &[Pair]) -> f64 {
 
 /// R-9 on probe `p` in the `conformance` tier.
 fn check_r9(p: &str) {
-    let pairs = render_pairs(p, QualityTier::conformance());
+    check_r9_in(p, QualityTier::conformance(), "");
+}
+
+/// R-9 on probe `p` in `tier`, its labels suffixed with `label`.
+fn check_r9_in(p: &str, tier: QualityTier, label: &str) {
+    let pairs = render_pairs(p, tier);
     let references = reference_render(&format!("R9_{p}"));
     let per_view: Vec<(String, RenderImage, RenderImage)> = pairs
         .iter()
@@ -115,11 +121,11 @@ fn check_r9(p: &str) {
         references.len(),
         "R9_{p}: one reference per item"
     );
-    let psnr = mode_psnr(&format!("R9_{p}"), &pairs);
-    check_items(&format!("R9_{p} per view"), &per_view, false);
+    let psnr = mode_psnr(&format!("R9_{p}{label}"), &pairs);
+    check_items(&format!("R9_{p}{label} per view"), &per_view, false);
     assert!(
         psnr >= MIN_MODE_PSNR,
-        "R9_{p}: the PSNR between the modes is {psnr:.2} dB, under {MIN_MODE_PSNR} dB"
+        "R9_{p}{label}: the PSNR between the modes is {psnr:.2} dB, under {MIN_MODE_PSNR} dB"
     );
 }
 
@@ -218,5 +224,27 @@ fn gpu_r09_shared_center_stereo_against_per_view_with_half_records() {
         failures.is_empty(),
         "under {MIN_MODE_PSNR} dB between the modes with half records:\n{}",
         failures.join("\n")
+    );
+}
+
+// #866: R-9 in `quest-low` (`Depth16`'s k̄₁₆, D-4's shared center with half Σ^S records,
+// the SH cap 1 and half storage): the bound between the modes on every probe, and the
+// per-view tier on every probe but P5, whose degree-3 color the tier's cap of 1 removes
+// (§1.12; R-10 bounds the cap).
+// Q-475
+#[test]
+#[ignore = "gpu"]
+fn gpu_r09_shared_center_stereo_in_quest_low() {
+    let _layer = layer_messages(); // R-16, Q-105
+    for p in ["P1", "P2", "P3", "P4", "P6", "P7", "P8", "P9", "P10"] {
+        check_r9_in(p, QualityTier::quest_low(), " quest-low");
+    }
+    let psnr = mode_psnr(
+        "R9_P5 quest-low",
+        &render_pairs("P5", QualityTier::quest_low()),
+    );
+    assert!(
+        psnr >= MIN_MODE_PSNR,
+        "R9_P5 quest-low: the PSNR between the modes is {psnr:.2} dB, under {MIN_MODE_PSNR} dB"
     );
 }

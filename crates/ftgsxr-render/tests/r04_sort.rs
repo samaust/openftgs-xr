@@ -2,10 +2,11 @@
 
 //! R-4, the sort (§3.2; §1.4 stages 3 and 4, E8, D-33): 10⁶ random keys with payloads
 //! sorted on the GPU against a stable CPU sort; stability on repeated keys; `Depth16`
-//! agrees on the top 16 bits; the sizing pass's dispatch arguments equal ⌈count / block⌉.
-//! The sort is reached through `encode_prepare` and `FrameBuffers::read_back` (Q-69): each
-//! slot's key is recomputed from its record's depth with `sort_key` (`sort_key16` for
-//! `Depth16`, Q-2), and `sorted` must equal the slots stably sorted by that key.
+//! agrees on k̄₁₆; the sizing pass's dispatch arguments equal ⌈count / block⌉. The sort is
+//! reached through `encode_prepare` and `FrameBuffers::read_back` (Q-69): each slot's key
+//! is recomputed from its record's depth with `sort_key` (`sort_key16` with the model's
+//! planes for `Depth16`, D-33), and `sorted` must equal the slots stably sorted by that
+//! key.
 //!
 //! The depths are log-uniform over [`Z_MIN`, `Z_MAX`], inside the default `near` and `far`
 //! (Q-69), so every digit of k̄, the most significant included, is well spread: a positive
@@ -16,6 +17,10 @@ use crate::cull_support;
 
 use cull_support::{Rng, draw, look_at, passes, prepare, sort_pose, upload, view};
 use ftgsxr_core::{Camera, Model, Pose, Quat, UVec2, Vec3, sort_key, sort_key16};
+
+/// E6's default planes, the random model's (`random_model`).
+const NEAR: f32 = 0.01;
+const FAR: f32 = 1e10;
 use ftgsxr_render::{FrameBuffers, FrameContents, QualityTier, RenderMode, SortKey};
 use ftgsxr_testkit::{gpu_context, layer_messages, random_model};
 
@@ -115,11 +120,11 @@ fn frame(model: &Model, tier: &QualityTier) -> FrameContents {
     got
 }
 
-/// Each slot's key from its record's depth (E8, Q-2), `digits` of it.
-fn keys(got: &FrameContents, digits: impl Fn(u32) -> u32) -> Vec<u32> {
+/// Each slot's key from its record's depth by `key` (E8, D-33).
+fn keys(got: &FrameContents, key: impl Fn(f32) -> Option<u32>) -> Vec<u32> {
     got.records
         .iter()
-        .map(|r| digits(sort_key(r.depth).expect("a visible record has z_c > 0")))
+        .map(|r| key(r.depth).expect("a visible record has z_c > 0"))
         .collect()
 }
 
@@ -153,7 +158,7 @@ fn gpu_r04_sort_orders_a_million_random_keys_like_a_stable_cpu_sort() {
     let _layer = layer_messages(); // R-16, Q-105
     let m = model(0x4_01, random_depth);
     let got = frame(&m, &QualityTier::conformance());
-    let k = keys(&got, |k| k);
+    let k = keys(&got, sort_key);
     assert_top_digit_spread(&k, 24);
     assert_sorted(&got, &k);
 }
@@ -167,7 +172,7 @@ fn gpu_r04_sort_is_stable_on_repeated_keys() {
         log_depth((rng.next_u64() % 1000) as f64 / 999.0)
     });
     let got = frame(&m, &QualityTier::conformance());
-    let k = keys(&got, |k| k);
+    let k = keys(&got, sort_key);
     let mut distinct = k.clone();
     distinct.sort_unstable();
     distinct.dedup();
@@ -178,15 +183,23 @@ fn gpu_r04_sort_is_stable_on_repeated_keys() {
 
 #[test]
 #[ignore = "gpu"]
-fn gpu_r04_depth16_agrees_on_the_top_16_bits() {
+fn gpu_r04_depth16_agrees_on_k16() {
     let _layer = layer_messages(); // R-16, Q-105
     let tier = QualityTier {
         sort_key: SortKey::Depth16,
         ..QualityTier::conformance()
     };
     let m = model(0x4_03, random_depth);
+    assert_eq!(
+        (m.conventions.near, m.conventions.far),
+        (NEAR, FAR),
+        "E6's default planes"
+    );
     let got = frame(&m, &tier);
-    let k = keys(&got, |k| u32::from(sort_key16(k)));
+    let k = keys(&got, |d| sort_key16(d, NEAR, FAR).map(u32::from));
+    // The depths beyond 128 m (two thirds of the log range) tie at key 0, in record order;
+    // those nearer spread over k̄₁₆'s top byte.
+    assert!(k.iter().filter(|&&k| k == 0).count() > N / 2);
     assert_top_digit_spread(&k, 8);
     assert_sorted(&got, &k);
 }

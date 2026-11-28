@@ -6,7 +6,8 @@
 //! Q-74), each check loads an exchange file the host wrote with `write_exchange` (Q-65),
 //! 10⁶ rows every one of which is visible from [`camera`] at τ = [`TAU`], uploads it, runs
 //! `encode_prepare`, reads the frame back (Q-69), recomputes each slot's key from its
-//! record's depth with `sort_key` (`sort_key16` for `Depth16`, Q-2) and requires `sorted`
+//! record's depth with `sort_key` (`sort_key16` with the model's planes for `Depth16`,
+//! D-33) and requires `sorted`
 //! to equal the slots stably sorted by that key, every row visible, no overflow and the
 //! sizing pass's dispatch arguments ⌈count / 1024⌉ (Q-85).
 
@@ -44,8 +45,13 @@ fn camera() -> Camera {
     }
 }
 
-/// One frame of the model at `path` under `tier`, read back.
-fn frame(dev: &SplatDevice, path: &Path, tier: &QualityTier) -> Result<FrameContents, String> {
+/// One frame of the model at `path` under `tier`, read back, with the model's E6 planes
+/// (`near`, `far`).
+fn frame(
+    dev: &SplatDevice,
+    path: &Path,
+    tier: &QualityTier,
+) -> Result<(FrameContents, (f32, f32)), String> {
     let model = open_model(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let (index, order) = TemporalIndex::build(&model);
     let arrays = pack_for_gpu(&model, &order, &tier.layout);
@@ -83,11 +89,11 @@ fn frame(dev: &SplatDevice, path: &Path, tier: &QualityTier) -> Result<FrameCont
     if let Some(m) = messages.first() {
         return Err(format!("GPU validation: {m}"));
     }
-    Ok(got)
+    Ok((got, (model.conventions.near, model.conventions.far)))
 }
 
-/// R-4's criteria on `got` with each slot's key from its record's depth, `digits` of it.
-fn check(got: &FrameContents, digits: impl Fn(u32) -> u32) -> Result<(), String> {
+/// R-4's criteria on `got` with each slot's key from its record's depth by `key`.
+fn check(got: &FrameContents, key: impl Fn(f32) -> Option<u32>) -> Result<(), String> {
     if got.visible_splats != N {
         return Err(format!(
             "{} of {N} rows visible ({} active rows)",
@@ -109,9 +115,7 @@ fn check(got: &FrameContents, digits: impl Fn(u32) -> u32) -> Result<(), String>
         .iter()
         .enumerate()
         .map(|(slot, r)| {
-            sort_key(r.depth)
-                .map(&digits)
-                .ok_or_else(|| format!("slot {slot}: depth {} has no key", r.depth))
+            key(r.depth).ok_or_else(|| format!("slot {slot}: depth {} has no key", r.depth))
         })
         .collect::<Result<Vec<u32>, String>>()?;
     // The slots stably sorted by key (`sort_by_key` is stable).
@@ -134,23 +138,22 @@ fn check(got: &FrameContents, digits: impl Fn(u32) -> u32) -> Result<(), String>
 
 /// R-4's three checks (§3.2) on this device's GPU (Dv-3): `random` (log-uniform random
 /// depths) sorted in the `conformance` tier, `repeated` (1000 distinct depths) in it for
-/// the stability, and `random` again with `Depth16` for its top 16 bits. `Ok` with a
-/// summary naming the adapter, or the first disagreement.
+/// the stability, and `random` again with `Depth16` for its k̄₁₆ (E8). `Ok` with a summary
+/// naming the adapter, or the first disagreement.
 // Q-146
 pub fn sort_check(random: &Path, repeated: &Path) -> Result<String, String> {
     let dev = SplatDevice::headless().map_err(|e| format!("{}: {}", e.code(), e.user_text()))?;
     let conformance = QualityTier::conformance();
-    check(&frame(&dev, random, &conformance)?, |k| k).map_err(|e| format!("random: {e}"))?;
-    check(&frame(&dev, repeated, &conformance)?, |k| k)
+    check(&frame(&dev, random, &conformance)?.0, sort_key).map_err(|e| format!("random: {e}"))?;
+    check(&frame(&dev, repeated, &conformance)?.0, sort_key)
         .map_err(|e| format!("repeated keys: {e}"))?;
     let depth16 = QualityTier {
         sort_key: SortKey::Depth16,
         ..QualityTier::conformance()
     };
-    check(&frame(&dev, random, &depth16)?, |k| {
-        u32::from(sort_key16(k))
-    })
-    .map_err(|e| format!("Depth16: {e}"))?;
+    let (got, (near, far)) = frame(&dev, random, &depth16)?;
+    check(&got, |d| sort_key16(d, near, far).map(u32::from))
+        .map_err(|e| format!("Depth16: {e}"))?;
     Ok(format!(
         "{N} keys sorted stably in three frames on {}",
         dev.adapter_name()

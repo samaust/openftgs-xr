@@ -9,7 +9,8 @@
 // direction stays zero, Q-27), E5 (the pose and Σ^S), E6 (camera space, the near and far
 // culls, the Jacobian with its clamp, Σ′ + εI, the determinant guard, the opacity-aware
 // extent and its cap, whole-pixel radii, the box cull, the conic as (a, b, c), Q-21, and
-// the non-finite cull), E8 (the key k̄ = 2³² − 1 − bits(z)), E14 (the gains in linear
+// the non-finite cull), E8 (the key k̄ = 2³² − 1 − bits(z), or under `Depth16` k̄₁₆ =
+// (bits(f) − bits(clamp(z, near, f))) >> s in the key's low 16 bits, D-33), E14 (the gains in linear
 // light) and E17 (the trim's closed test on μx(τ) in model space, after E3's, Q-373).
 // Every E6 and E7 constant comes from the model's uniform block (D-39). E6's projection is
 // `projection.wgsl`'s, prepended to this file (`passes.rs`'s `cull_source`).
@@ -82,7 +83,10 @@ struct ViewCam {
     height_pad: vec4<f32>,
 }
 
-// The frame: the cull views, C, the shared sort pose (D-4).
+// The frame: the cull views, C, the shared sort pose (D-4), and `Depth16`'s range (E8):
+// bits(near) and bits(f) of the frame's smallest near and largest f (D-5), and the shift
+// s, computed on the CPU in stage 1 (`passes.rs`'s `key16_range`, Q-474), in a vec4 word of
+// their own (#226).
 struct Frame {
     views: array<ViewCam, 2>,
     view_count: u32,
@@ -93,10 +97,15 @@ struct Frame {
     pad2: f32,
     sort_forward: vec3<f32>,
     pad3: f32,
+    // (lo, hi, s, 0), lo ≤ hi.
+    key16: vec4<u32>,
 }
 
 // 0 per view (48-byte records), 1 shared center (64), 2 shared center with half Σ^S (48).
 override RECORD_MODE: u32 = 0u;
+
+// E8's key: 0 k̄ (`Depth32`), 1 k̄₁₆ (`Depth16`, D-33).
+override KEY16: u32 = 0u;
 
 const FLAG_TRANSFORM: u32 = 1u;
 const FLAG_COUNT_ACTIVE: u32 = 2u;
@@ -383,8 +392,20 @@ fn color(row: u32, mu: vec3<f32>) -> vec3<f32> {
     return c;
 }
 
-// E8's key from a depth; a depth that is not positive sorts nearest.
+// E8's key from a depth; a depth that is not positive sorts nearest. Under `Depth16`, k̄₁₆
+// in the low 16 bits: the clamp to [near, f] is on the bit patterns, which order as the
+// positive depths do, so a shared-center depth just outside the planes (D-4) takes the
+// nearest or the farthest key; `ftgsxr_core::sort_key16` is its oracle (D-33, Q-474).
 fn sort_key(depth: f32) -> u32 {
+    if KEY16 == 1u {
+        let lo = frame.key16.x;
+        let hi = frame.key16.y;
+        let s = frame.key16.z;
+        if !(depth > 0.0) {
+            return (hi - lo) >> s;
+        }
+        return (hi - clamp(bitcast<u32>(depth), lo, hi)) >> s;
+    }
     if !(depth > 0.0) {
         return 0xffffffffu;
     }

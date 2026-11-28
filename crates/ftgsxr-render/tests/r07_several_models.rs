@@ -34,3 +34,27 @@ fn gpu_r07_two_instances_against_the_merged_model() {
     let items = render_request(&mut renderer, &posed, "R7_merged");
     check_items("R7_merged", &items, false);
 }
+
+/// #866: R-7 in `quest-low`, where the two instances share one `Depth16` range (E8, D-5)
+/// and the tier's storage and SH cap apply: still E15's tier against the merged model's
+/// reference.
+// Q-475
+#[test]
+#[ignore = "gpu"]
+fn gpu_r07_two_instances_against_the_merged_model_in_quest_low() {
+    let _layer = layer_messages(); // R-16, Q-105
+    let instances = posed_instances("R7_poses.json");
+    let (_, request) = probe("R7_merged");
+    let mut renderer = HeadlessRenderer::new(QualityTier::quest_low()).expect("an adapter");
+    let posed: Vec<_> = instances
+        .iter()
+        .map(|(model, pose)| {
+            let id = renderer
+                .load(model, request.sh_degree)
+                .expect("the instance loads");
+            (id, *pose)
+        })
+        .collect();
+    let items = render_request(&mut renderer, &posed, "R7_merged");
+    check_items("R7_merged quest-low", &items, false);
+}
