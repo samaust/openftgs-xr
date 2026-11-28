@@ -17,7 +17,9 @@ The probes:
   (Q-70).
 
 And R-9's two-eye requests R9_P1 … R9_P10 (Q-402, Q-415): R9_<P>.request.json and
-R9_<P>.renders.safetensors against the probe's own P.safetensors, no model of their own.
+R9_<P>.renders.safetensors against the probe's own P.safetensors, no model of their own; and
+R9_P5_deg1, R9_P5's eye pairs with the request's `sh_degree` at 1, `quest-low`'s SH cap, against
+P5.safetensors, R-9's degree-1 reference of P5 in `quest-low` (Q-475).
 """
 
 import argparse
@@ -273,14 +275,24 @@ def r9_items(probe: str, items: list) -> list:
     return out
 
 
-def write_r9(probe: str, model, items: list) -> None:
-    """R9_<probe>'s request and openftgs's reference renders of it, against the probe's model
-    file (written by `write_probe` earlier in a full run)."""
+# Q-475: the R-9 requests rendered below their probe's degree, by name: the probe and the
+# request's `sh_degree`. R9_P5_deg1 is R9_P5's eye pairs at `quest-low`'s SH cap of 1, the
+# reference of P5's per-view tier in `quest-low` (#871), as R10_deg2 is R-10's (Q-70).
+R9_BELOW_DEGREE = {"R9_P5_deg1": ("P5", 1)}
+
+
+def write_r9(
+    probe: str, model, items: list, name: str | None = None, sh_degree: int | None = None
+) -> None:
+    """The R-9 request `name` (default R9_<probe>) at `sh_degree` (null for the model's own) and
+    openftgs's reference renders of it, against the probe's model file (written by
+    `write_probe` earlier in a full run)."""
     from ftgs_harness.formats import write_request
 
-    request = PROBES_DIR / f"R9_{probe}.request.json"
-    renders = PROBES_DIR / f"R9_{probe}.renders.safetensors"
-    write_request(request, r9_items(probe, items), time_unit=model.time_unit)
+    name = name or f"R9_{probe}"
+    request = PROBES_DIR / f"{name}.request.json"
+    renders = PROBES_DIR / f"{name}.renders.safetensors"
+    write_request(request, r9_items(probe, items), time_unit=model.time_unit, sh_degree=sh_degree)
     render_reference(PROBES_DIR / f"{probe}.safetensors", request, renders)
 
 
@@ -353,6 +365,12 @@ def main() -> None:
         model, items = probes[name]
         print(f"R-9 request R9_{name}: {2 * len(items)} items")
         write_r9(name, model, items)
+    for name, (probe, sh_degree) in R9_BELOW_DEGREE.items():  # Q-475
+        if args.only and name not in args.only:
+            continue
+        model, items = probes[probe]
+        print(f"R-9 request {name}: {2 * len(items)} items at sh_degree {sh_degree}")
+        write_r9(probe, model, items, name, sh_degree)
     save_commands(WORK / "commands.jsonl")
 
 
