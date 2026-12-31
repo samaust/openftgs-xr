@@ -201,7 +201,7 @@ fn import_makes_a_clip_from_frames() {
     let err = String::from_utf8(o.stderr.clone()).unwrap();
     assert_eq!((o.status.code(), err.as_str()), (Some(0), ""));
     let text = stdout(&o);
-    assert!(text.starts_with("walker: 300 Gaussians, 9 frames, position error 0."));
+    assert!(text.starts_with("walker: 300 primitives, 9 frames, position error 0."));
     assert_eq!(text.lines().count(), 1, "{text}");
 
     // One bone can't bend the walker: the import warns.
@@ -223,8 +223,8 @@ fn import_makes_a_clip_from_frames() {
     let text = stdout(&o);
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines.len(), 2, "{text}");
-    assert!(lines[0].starts_with("person: 150 Gaussians, 9 frames, "));
-    assert!(lines[1].starts_with("ball: 50 Gaussians, 9 frames, "));
+    assert!(lines[0].starts_with("person: 150 primitives, 9 frames, "));
+    assert!(lines[1].starts_with("ball: 50 primitives, 9 frames, "));
     let err = String::from_utf8(o.stderr).unwrap();
     assert!(err.starts_with("ftgsxr: warning: person: "), "{err}");
     assert_eq!(err.lines().count(), 1, "{err}");

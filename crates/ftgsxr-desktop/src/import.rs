@@ -60,7 +60,7 @@ pub(crate) fn command() -> Command {
                 .long("max-gaussians")
                 .value_name("N")
                 .value_parser(value_parser!(usize))
-                .help("Merge neighbouring Gaussians down to N for the whole clip"),
+                .help("Merge neighbouring primitives down to N for the whole clip"),
         )
 }
 
@@ -127,7 +127,7 @@ fn usage(kind: ErrorKind, text: &str) -> ! {
 fn line(r: &ImportReport) -> String {
     let percent = |x: f32| format!("{:.4} %", f64::from(x) * 100.0);
     format!(
-        "{}: {} Gaussians, {} frames, position error {} of the height at the median, {} at the \
+        "{}: {} primitives, {} frames, position error {} of the height at the median, {} at the \
          99th percentile, {} at most",
         r.name,
         r.n,

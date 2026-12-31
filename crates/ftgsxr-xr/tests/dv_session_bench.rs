@@ -385,7 +385,7 @@ fn dv_dv5_budgets_p1_p3_p4_on_the_budget_model() {
     assert!(missed.is_empty(), "Dv-5 missed: {}", missed.join("; "));
 }
 
-/// Writes the synthetic skinned clip of `n` Gaussians (Q-486), hands its path to `run`
+/// Writes the synthetic skinned clip of `n` primitives (Q-486), hands its path to `run`
 /// and removes it.
 fn with_clip<T>(n: usize, run: impl FnOnce(&std::path::Path) -> T) -> T {
     let dir = std::env::temp_dir().join(format!("ftgsxr-dv-clip-{}", std::process::id()));
@@ -401,10 +401,10 @@ fn with_clip<T>(n: usize, run: impl FnOnce(&std::path::Path) -> T) -> T {
 /// The synthetic clip's file name, pushed under it.
 const CLIP: &str = "two-figures.safetensors";
 
-/// P-6's Gaussian count (§1.12), which the owner sets from B-10's first measurement.
-const P6_GAUSSIANS: usize = 100_000;
+/// P-6's primitive count (§1.12), which the owner sets from B-10's first measurement.
+const P6_PRIMITIVES: usize = 100_000;
 
-/// B-10's Gaussian counts, 60,000 to 260,000 (§3.5, Q-486).
+/// B-10's primitive counts, 60,000 to 260,000 (§3.5, Q-486).
 const B10_COUNTS: [usize; 6] = [60_000, 100_000, 140_000, 180_000, 220_000, 260_000];
 
 /// Checks a clip run's setup: §1.12 P-6's, fitted to 1 m and seen from `distance` metres.
@@ -418,12 +418,12 @@ fn check_clip_setup(setup: &Value, n: usize, distance: f64) {
 
 #[test]
 #[ignore = "dv"]
-fn dv_b10_writes_a_skinned_clips_frame_time_by_its_gaussians() {
-    // §3.5 B-10: the frame time of a skinned clip of 60,000 to 260,000 Gaussians at 2 m and
+fn dv_b10_writes_a_skinned_clips_frame_time_by_its_primitives() {
+    // §3.5 B-10: the frame time of a skinned clip of 60,000 to 260,000 primitives at 2 m and
     // 0.5 m; reported, not judged. The table is for the PRD: the owner sets P-6's count
     // from it.
     let mut table = String::from(
-        "| Gaussians | distance | f_gpu max | f_gpu median | sort median | blocks |\n\
+        "| Primitives | distance | f_gpu max | f_gpu median | sort median | blocks |\n\
          |---|---|---|---|---|---|\n",
     );
     for n in B10_COUNTS {
@@ -454,15 +454,15 @@ fn dv_b10_writes_a_skinned_clips_frame_time_by_its_gaussians() {
 #[test]
 #[ignore = "dv"]
 fn dv_dv15_budgets_p6_on_a_skinned_clip() {
-    // §3.4 Dv-15, §1.12 P-6: one skinned clip of P-6's Gaussians in all its objects, fitted
+    // §3.4 Dv-15, §1.12 P-6: one skinned clip of P-6's primitives in all its objects, fitted
     // to 1 m and seen from 2 m in quest-balanced with occlusion off, played over its span:
     // every block's GPU time ≤ 12.4 ms. As Dv-5's, a miss fails.
     let timeout = Duration::from_secs(10 * 60);
-    let file = with_clip(P6_GAUSSIANS, |clip| run("Dv-15", clip, CLIP, timeout));
+    let file = with_clip(P6_PRIMITIVES, |clip| run("Dv-15", clip, CLIP, timeout));
     print(&file);
     let maxima = per_setup(&file, "frame_gpu_ms_max");
     assert_eq!(maxima.len(), 1);
-    check_clip_setup(&maxima[0]["setup"], P6_GAUSSIANS, 2.0);
+    check_clip_setup(&maxima[0]["setup"], P6_PRIMITIVES, 2.0);
     let value = |measure| per_setup(&file, measure)[0]["value"].as_f64();
     assert_eq!(value("overflow_blocks"), Some(0.0), "P-6 can be judged");
     assert!(value("play_s") >= maxima[0]["setup"]["span_s"].as_f64());

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! One object's folder of PLY frames (§1.7 Importing frames): which files, in which order,
-//! read one at a time, and step 1's check that each holds the same Gaussians.
+//! read one at a time, and step 1's check that each holds the same primitives.
 
 use std::path::{Path, PathBuf};
 
@@ -69,10 +69,11 @@ pub(super) fn read_frame(path: &Path) -> Result<Model, HeadlessError> {
         .map_err(|e| core_input(path, &e))
 }
 
-/// Step 1 for the frame at `path`: the count, colors and opacities of `first`, and the
-/// scales of `rest` after one factor, which is returned.
+/// Checks the frame at `path` (step 1): the count, colors and opacities of `first`, and the
+/// scales of `rest` after one factor, its size factor, which is returned. The colors are
+/// those of degree 0, which the clip keeps.
 // Q-480
-pub(super) fn size_factor(
+pub(super) fn check_frame(
     path: &Path,
     frame: &Model,
     first: &Model,
@@ -81,7 +82,7 @@ pub(super) fn size_factor(
     let n = first.len();
     let fail = |detail: String| Err(not_the_same(path, &detail));
     if frame.len() != n {
-        return fail(format!("{} Gaussians, not {n}", frame.len()));
+        return fail(format!("{} primitives, not {n}", frame.len()));
     }
     if frame.sh_degree != first.sh_degree {
         return fail(format!(
@@ -90,13 +91,14 @@ pub(super) fn size_factor(
         ));
     }
     let far = |a: f32, b: f32| (f64::from(a) - f64::from(b)).abs() > TOLERANCE;
-    let values = frame.sh.iter().zip(&first.sh);
-    if let Some(i) = values.into_iter().position(|(&a, &b)| far(a, b)) {
-        let row = i / (frame.sh.len() / n);
-        return fail(format!("the color of Gaussian {row} changed"));
+    let stored = frame.sh.len() / n;
+    let changed =
+        |i: &usize| (0..3).any(|c| far(frame.sh[i * stored + c], first.sh[i * stored + c]));
+    if let Some(i) = (0..n).find(changed) {
+        return fail(format!("the color of primitive {i} changed"));
     }
     if let Some(i) = (0..n).position(|i| logits_differ(frame.opacity[i], first.opacity[i])) {
-        return fail(format!("the opacity of Gaussian {i} changed"));
+        return fail(format!("the opacity of primitive {i} changed"));
     }
     let growth: Vec<[f64; 3]> = par_map(n, |i| {
         std::array::from_fn(|a| (f64::from(frame.scale[i][a]) / f64::from(rest.scale[i][a])).ln())
@@ -107,7 +109,7 @@ pub(super) fn size_factor(
     let own = |g: &[f64; 3]| g.iter().any(|x| (x - factor).abs() > TOLERANCE);
     if let Some(i) = growth.iter().position(own) {
         return fail(format!(
-            "the size of Gaussian {i} changed by {:.3?}, the object's by {:.3}",
+            "the size of primitive {i} changed by {:.3?}, the object's by {:.3}",
             growth[i].map(f64::exp),
             factor.exp()
         ));

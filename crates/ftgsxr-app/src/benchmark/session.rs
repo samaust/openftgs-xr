@@ -12,9 +12,10 @@
 //! pose the instance for each of the view's 72 steps where the eyes' midpoint sees it as
 //! orbit camera k does, 8 frames of warm-up and 30 held, gathering each distinct
 //! statistics block's GPU times and the runtime's counters (`HudData.runtime_counters`).
-//! B-9 times the startup to the first frame drawn of `model` (Q-222). `play` holds the runs that play `model` over
-//! its span: Dv-5 (Q-438), where orbit camera 0 sees it, judging P-1, P-3 and P-4, and on a
-//! skinned clip held ahead Dv-15, judging P-6, and B-10 (Q-486). At the end the settings the run changed are restored and given time to save.
+//! B-9 times the startup to the first frame drawn of `model` (Q-222). `play` holds the runs
+//! that play `model` over its span: Dv-5 (Q-438), where orbit camera 0 sees it, judging
+//! P-1, P-3 and P-4, and on a skinned clip held ahead Dv-15, judging P-6, and B-10 (Q-486).
+//! At the end the settings the run changed are restored and given time to save.
 // Q-406, Q-407, Q-432, Q-434
 
 use std::path::{Path, PathBuf};
@@ -52,9 +53,9 @@ use protocol::{
 };
 
 /// The session benchmark the Quest's runner names (Q-406): `AppPlugin` runs `name`
-/// (B-2, B-7, B-8, B-9 or B-10, or Dv-5's or Dv-15's run, Q-438, Q-486) in the XR session on the model at `model`, writes its
-/// `ftgsxr-bench` file at `out` with `headset` as `machine.headset`, and fills `result`,
-/// `Err` with the failure's text.
+/// (B-2, B-7, B-8, B-9 or B-10, or Dv-5's or Dv-15's run, Q-438, Q-486) in the XR session on
+/// the model at `model`, writes its `ftgsxr-bench` file at `out` with `headset` as
+/// `machine.headset`, and fills `result`, `Err` with the failure's text.
 // Q-406
 #[derive(Resource)]
 pub struct SessionBench {

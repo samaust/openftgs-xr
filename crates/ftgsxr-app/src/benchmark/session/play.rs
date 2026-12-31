@@ -56,6 +56,10 @@ pub(super) struct Plan {
     name: &'static str,
     /// Where the model is held; it is played once at each.
     holds: &'static [Hold],
+    /// Whether the run is on a skinned clip, and takes no other model.
+    on_clip: bool,
+    /// Whether the figures are held against budgets; B-10's are only recorded.
+    judged: bool,
 }
 
 /// The runs: Dv-5 (Q-438), and P-6's Dv-15 and B-10 on a skinned clip (Q-486).
@@ -64,14 +68,20 @@ const PLANS: [Plan; 3] = [
     Plan {
         name: "Dv-5",
         holds: &[Hold::Orbit],
+        on_clip: false,
+        judged: true,
     },
     Plan {
         name: "Dv-15",
         holds: &[Hold::Ahead(2.0)],
+        on_clip: true,
+        judged: true,
     },
     Plan {
         name: "B-10",
         holds: &[Hold::Ahead(2.0), Hold::Ahead(0.5)],
+        on_clip: true,
+        judged: false,
     },
 ];
 
@@ -81,11 +91,6 @@ impl Plan {
         PLANS.into_iter().find(|p| p.name == name)
     }
 
-    /// Whether the run is on a skinned clip.
-    fn on_clip(self) -> bool {
-        self.holds[0] != Hold::Orbit
-    }
-
     /// The setup: passthrough on, lighting off, the runtime's rate, and occlusion on for
     /// Dv-5 (§3.4), off for a clip (§1.12 P-6).
     fn setup(self) -> Setup {
@@ -93,7 +98,7 @@ impl Plan {
             tier: TIER,
             sort: None,
             refresh_hz: None,
-            occlusion: !self.on_clip(),
+            occlusion: !self.on_clip,
             lighting: "off",
             view: View::Orbit,
         }
@@ -193,7 +198,7 @@ pub(super) fn start(
         Ok(m) => m,
         Err(e) => return finish(world, Err(format!("{}: {}: {e}", e.code(), path.display()))),
     };
-    if plan.on_clip() && !matches!(model.kind, ModelKind::Clip { .. }) {
+    if plan.on_clip && !matches!(model.kind, ModelKind::Clip { .. }) {
         let e = format!(
             "E-FILE-FORMAT: {}: {} is not a skinned clip",
             plan.name,
@@ -485,8 +490,8 @@ fn conclude_hold(world: &mut World) {
             }
             let fit = with(&setup, "fit_m", Json::Num(1.0));
             let setup = end(&with(&fit, "distance_m", Json::Num(distance)));
-            let judged = r.plan.name == "Dv-15";
-            conclude_clip(&mut r.measured, &setup, &r.play, &r.observed, judged);
+            let m = &mut r.measured;
+            conclude_clip(m, &setup, &r.play, &r.observed, r.plan.judged);
         }
     }
     let judged = &r.measured.budgets[budgets..];
@@ -519,7 +524,7 @@ fn write_run(world: &mut World) -> Result<(), String> {
     let mut r = world.resource_mut::<PlayRun>();
     let r = &mut *r;
     let m = &mut r.measured;
-    if r.plan.on_clip() {
+    if r.plan.on_clip {
         m.notes.push(CLIP_NOTE);
     } else {
         m.notes.extend([NOTE, LOAD_NOTE]);

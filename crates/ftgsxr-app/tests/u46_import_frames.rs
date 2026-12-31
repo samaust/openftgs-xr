@@ -4,7 +4,7 @@
 //! Q-480, Q-482 to Q-484): the synthetic frames of `clip/walker` (three bones, a changing
 //! size) and `clip/ball` (one bone) become a clip within 0.2 % of the object's height;
 //! frames with another count, color or single scale are refused and nothing is written; the
-//! same frames give the same bytes; frames whose values were rounded are the same Gaussians.
+//! same frames give the same bytes; frames whose values were rounded are the same primitives.
 //! Merging holds the count asked for (Q-481), and each rule of Q-484 has its case; the
 //! command line's own are in `ftgsxr-desktop`'s tests.
 
@@ -61,7 +61,7 @@ fn copied(dir: &Path, change: impl Fn(usize, &mut Vec<u8>)) -> ImportObject {
     object("walker", frames, 3)
 }
 
-/// Changes `property` of Gaussian `row` in a PLY of float32 properties.
+/// Changes `property` of primitive `row` in a PLY of float32 properties.
 fn edit(bytes: &mut [u8], property: &str, row: usize, f: impl Fn(f32) -> f32) {
     let end = b"end_header\n";
     let body = bytes.windows(end.len()).position(|w| w == end).unwrap() + end.len();
@@ -214,8 +214,48 @@ fn u46_rounded_colors_and_opacities_are_accepted() {
     reports.iter().for_each(assert_close);
 }
 
+// §1.7: "Color above degree 0 is dropped with a warning", so what it holds is not compared
+// either (Q-480).
+#[test]
+fn u46_color_above_degree_0_is_dropped() {
+    let dir = fresh("u46_degree_1");
+    let o = copied(&dir, |t, bytes| {
+        let end = b"end_header\n";
+        let body = bytes.windows(end.len()).position(|w| w == end).unwrap() + end.len();
+        let mut header = String::from_utf8(bytes[..body].to_vec()).unwrap();
+        let row = 4 * header.matches("property float ").count();
+        let rest: String = (0..9)
+            .map(|i| format!("property float f_rest_{i}\n"))
+            .collect();
+        header = header.replace(
+            "property float opacity\n",
+            &format!("{rest}property float opacity\n"),
+        );
+        let before = header
+            .lines()
+            .filter_map(|l| l.strip_prefix("property float "))
+            .position(|n| n == "f_rest_0")
+            .unwrap();
+        let mut out = header.into_bytes();
+        for values in bytes[body..].chunks(row) {
+            out.extend(&values[..4 * before]);
+            out.extend((0..9).flat_map(|i| (0.1 * (t + i) as f32).to_le_bytes()));
+            out.extend(&values[4 * before..]);
+        }
+        *bytes = out;
+    });
+    let first = std::fs::read(o.dir.join("frame_000.ply")).unwrap();
+    assert_eq!(read_ply(&first).unwrap().sh_degree, 1);
+    let written = |o: ImportObject, name: &str| {
+        let out = dir.join(name);
+        import_frames(&[o], &out, &OPTIONS).unwrap();
+        std::fs::read(out).unwrap()
+    };
+    assert!(written(o, "degree_1") == written(walker(), "degree_0"));
+}
+
 // Q-481, §1.7 step 2: the clip holds the count asked for, shared by the objects' counts, and
-// its bones carry the merged Gaussians as closely.
+// its bones carry the merged primitives as closely.
 #[test]
 fn u46_a_merged_import_holds_the_count_and_stays_close() {
     let dir = fresh("u46_merged");

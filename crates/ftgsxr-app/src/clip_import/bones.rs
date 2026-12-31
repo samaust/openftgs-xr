@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! §1.7 steps 3 and 4: the bones that move a sample of an object's Gaussians, and the four
+//! §1.7 steps 3 and 4: the bones that move a sample of an object's primitives, and the four
 //! bones and weights of every one (D-61). Positions are those of the frames, the object's
 //! size factor divided out.
 
@@ -8,12 +8,12 @@ use bevy::math::{DMat3, DVec3};
 
 use super::math::{Rng, fitted_rotation, par_map};
 
-/// The Gaussians the bones are fitted on (§1.7 step 3).
+/// The primitives the bones are fitted on (§1.7 step 3).
 pub(super) const SAMPLE: usize = 20_000;
 /// The frames the weights are found from (§1.7 step 4).
 const WEIGHT_FRAMES: usize = 45;
-// Q-482: from here to `STEP`.
-/// The nearest bones a Gaussian's weights are found among.
+// Q-482: from here to `PUSH`.
+/// The nearest bones a primitive's weights are found among.
 const NEAREST: usize = 10;
 /// The alternations of bones and weights.
 const ALTERNATIONS: usize = 6;
@@ -21,6 +21,11 @@ const ALTERNATIONS: usize = 6;
 const CLUSTER_ROUNDS: usize = 15;
 /// How much of what a bone could take over it takes per step, for a stable alternation.
 const STEP: f64 = 0.9;
+/// What the weights' normal equations gain on their diagonal, per candidate, as a share of
+/// their trace: equal shares where the candidates move alike.
+const RIDGE: f64 = 1e-5;
+/// What a negative weight's diagonal gains, as a multiple of the trace: it is then about 0.
+const PUSH: f64 = 1e6;
 /// The seed of every random choice: an import gives the same file each time.
 pub(super) const SEED: u64 = 876;
 
@@ -48,7 +53,7 @@ pub(super) struct Bones {
     pub(super) motion: Vec<Vec<Rigid>>,
     /// Each bone's center at rest; the object's own for a bone that moves nothing.
     pub(super) centers: Vec<DVec3>,
-    /// Whether the bone moves any Gaussian of the sample.
+    /// Whether the bone moves any primitive of the sample.
     used: Vec<bool>,
 }
 
@@ -61,7 +66,7 @@ pub(super) fn weight_frames(frames: usize) -> Vec<usize> {
     (0..count).map(|i| i * (frames - 1) / (count - 1)).collect()
 }
 
-/// Fits `bones` bones (one per Gaussian when there are fewer) to `track`, the sample's
+/// Fits `bones` bones (one per primitive when there are fewer) to `track`, the sample's
 /// positions by frame.
 // Q-482
 pub(super) fn fit(track: &[Vec<DVec3>], rest: usize, bones: usize) -> Bones {
@@ -108,7 +113,7 @@ fn with_centers(motion: Vec<Vec<Rigid>>, at_rest: &[DVec3], influences: &[Influe
     }
 }
 
-/// The start: k-means over each Gaussian's positions in `frames`, with half its rest
+/// The start: k-means over each primitive's positions in `frames`, with half its rest
 /// position beside them, so that what moves together and lies together shares a bone.
 fn clusters(track: &[Vec<DVec3>], frames: &[usize], rest: &[DVec3], bones: usize) -> Vec<usize> {
     let n = rest.len();
@@ -137,7 +142,7 @@ fn clusters(track: &[Vec<DVec3>], frames: &[usize], rest: &[DVec3], bones: usize
             left -= f64::from(d);
             left < 0.0
         });
-        // Every Gaussian stands on a center already: the other bones stay empty.
+        // Every primitive stands on a center already: the other bones stay empty.
         let Some(i) = drawn else { break };
         centers.push(features[i].clone());
     }
@@ -170,7 +175,7 @@ fn clusters(track: &[Vec<DVec3>], frames: &[usize], rest: &[DVec3], bones: usize
 
 /// What a bone moves, the same in every frame.
 struct Load {
-    /// The Gaussians and their weights.
+    /// The primitives and their weights.
     members: Vec<(usize, f64)>,
     /// Σ w².
     mass: f64,
@@ -181,7 +186,7 @@ struct Load {
 }
 
 /// One rigid fit per bone and frame: each bone in turn takes the motion that best carries
-/// what the other bones leave of its Gaussians' positions. A bone that moves nothing keeps
+/// what the other bones leave of its primitives' positions. A bone that moves nothing keeps
 /// its motion.
 fn move_bones(
     motion: &mut Vec<Vec<Rigid>>,
@@ -224,11 +229,11 @@ fn move_bones(
                 continue;
             }
             let old = *map;
-            // Where this bone alone would have to carry the Gaussian.
+            // Where this bone alone would have to carry the primitive.
             let goal = |i: usize| old.apply(at_rest[i]) + (track[t][i] - placed[i]) * STEP;
             let sum: DVec3 = load.members.iter().map(|&(i, w)| goal(i) * (w * w)).sum();
             let middle = sum / load.mass;
-            // The least rotation where the Gaussians leave it open: one, two, or a line.
+            // The least rotation where the primitives leave it open: one, two, or a line.
             let hold = 1e-6 * load.spread + f64::MIN_POSITIVE;
             let mut m = DMat3::from_diagonal(DVec3::splat(hold));
             for &(i, w) in &load.members {
@@ -252,12 +257,12 @@ fn move_bones(
 /// lower triangle, row by row.
 type Gram = [f64; NEAREST * (NEAREST + 1) / 2];
 
-/// The weights of a set of Gaussians, found from one frame at a time: what is kept per
-/// Gaussian doesn't grow with the frames.
+/// The weights of a set of primitives, found from one frame at a time: what is kept per
+/// primitive doesn't grow with the frames.
 pub(super) struct Weights<'a> {
     bones: &'a Bones,
     at_rest: &'a [DVec3],
-    /// How many candidates each Gaussian has.
+    /// How many candidates each primitive has.
     candidates: usize,
     nearest: Vec<[u16; NEAREST]>,
     grams: Vec<Gram>,
@@ -285,7 +290,7 @@ impl<'a> Weights<'a> {
         }
     }
 
-    /// Takes frame `t`, where the Gaussians stand at `goals`.
+    /// Takes frame `t`, where the primitives stand at `goals`.
     pub(super) fn add(&mut self, t: usize, goals: &[DVec3]) {
         let maps = &self.bones.motion[t];
         self.grams = par_map(self.at_rest.len(), |i| {
@@ -304,7 +309,7 @@ impl<'a> Weights<'a> {
         });
     }
 
-    /// Each Gaussian's four best bones and weights: the least-squares fit over the
+    /// Each primitive's four best bones and weights: the least-squares fit over the
     /// candidates, non-negative and summing to one, cut to its largest four and solved again.
     pub(super) fn solve(&self) -> Vec<Influence> {
         let k = self.candidates;
@@ -340,15 +345,14 @@ fn blend(of: &[usize], product: impl Fn(usize, usize) -> f64) -> [f64; NEAREST] 
         for (j, &b) in of.iter().enumerate() {
             g[i][j] = product(a, b);
         }
-        // Equal shares where the candidates move alike.
-        g[i][i] += 1e-5 * trace / k as f64 + f64::MIN_POSITIVE.sqrt();
+        g[i][i] += RIDGE * trace / k as f64 + f64::MIN_POSITIVE.sqrt();
     }
     let mut x = solve_ones(&g, k);
     for _ in 0..3 {
         let mut pushed = g;
         for i in 0..k {
             if x[i] <= 0.0 {
-                pushed[i][i] += 1e6 * trace;
+                pushed[i][i] += PUSH * trace;
             }
         }
         x = solve_ones(&pushed, k);
@@ -440,9 +444,9 @@ mod tests {
         assert!(error < 1e-3, "{error}");
     }
 
-    // Fewer Gaussians than bones: one bone each, which carries it anywhere.
+    // Fewer primitives than bones: one bone each, which carries it anywhere.
     #[test]
-    fn a_few_gaussians_take_a_bone_each() {
+    fn a_few_primitives_take_a_bone_each() {
         let rest = block(3);
         let away = |t: f64, i: usize| rest[i] + DVec3::new(t, t * i as f64, -t);
         let track: Vec<Vec<DVec3>> = (0..4)
@@ -454,9 +458,9 @@ mod tests {
         assert!(error < 2e-2, "{error}");
     }
 
-    // Gaussians that never move, all at one place: no bone moves, no weight is lost.
+    // Primitives that never move, all at one place: no bone moves, no weight is lost.
     #[test]
-    fn still_gaussians_stay() {
+    fn still_primitives_stay() {
         let track = vec![vec![DVec3::ONE; 20]; 3];
         let bones = fit(&track, 1, 4);
         let influences = weights(&bones, &track);

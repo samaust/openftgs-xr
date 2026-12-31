@@ -734,7 +734,7 @@ fn scene_tab(world: &mut World, ui: &mut egui::Ui, out: &mut Vec<Out>, hv: &mut 
                 let lines: Vec<String> = a
                     .objects()
                     .iter()
-                    .map(|o| format!("{}: {} Gaussians", o.name, o.gaussians))
+                    .map(|o| format!("{}: {} primitives", o.name, o.gaussians))
                     .collect();
                 objects.insert(e, lines);
             }
@@ -1810,8 +1810,8 @@ mod tests {
         let ctx = egui::Context::default();
         let (texts, _) = frame(&ctx, &mut world, Vec::new(), scene_tab);
         let drawn = |line: &str| texts.iter().filter(|(t, _)| t == line).count();
-        assert_eq!(drawn("walker: 300 Gaussians"), 1, "{texts:?}");
-        assert_eq!(drawn("ball: 100 Gaussians"), 1);
+        assert_eq!(drawn("walker: 300 primitives"), 1, "{texts:?}");
+        assert_eq!(drawn("ball: 100 primitives"), 1);
     }
 
     // #426: §1.5's render modes include hidden, and §1.7 Panels puts the mode in the

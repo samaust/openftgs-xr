@@ -23,7 +23,7 @@ fn clip() -> Model {
     open_model(&fixtures_dir().join("clip/two.safetensors")).unwrap()
 }
 
-/// The mean of each object's visible Gaussians at τ₀, posed by E19, in model space.
+/// The mean of each object's visible primitives at τ₀, posed by E19, in model space.
 fn centers(clip: &Model) -> [Vec3; 2] {
     let skin = clip.skin.as_ref().unwrap();
     let bones = bones_at(skin, clip.time.tau0, clip.time.tau0);
@@ -164,9 +164,22 @@ fn i26_a_grab_on_either_object_moves_both() {
 
 #[test]
 fn i26_a_hand_on_each_object_scales_both() {
-    let (mut t, e) = app("i26_two_hands");
+    two_hands("i26_two_hands", |c| c);
+}
+
+/// The clip is one instance (D-64), so where on it the hands hold makes no difference.
+#[test]
+fn i26_both_hands_on_one_object_scale_both() {
+    two_hands("i26_two_hands_first", |[a, _]| [a, a + Vec3::X * 0.05]);
+    two_hands("i26_two_hands_second", |[_, b]| [b, b + Vec3::X * 0.05]);
+}
+
+/// Grabs the clip where `hold` says, from the objects' centers in the world, and moves the
+/// hands together, then apart.
+fn two_hands(name: &str, hold: impl Fn([Vec3; 2]) -> [Vec3; 2]) {
+    let (mut t, e) = app(name);
     let before = pose(&t, e);
-    let targets = centers(&clip()).map(|c| before.transform_point(c));
+    let targets = hold(centers(&clip()).map(|c| before.transform_point(c)));
     let mut begin = grab(Hand::Left, targets[0]).to_vec();
     begin.extend(grab(Hand::Right, targets[1]));
     send(&mut t, &begin);

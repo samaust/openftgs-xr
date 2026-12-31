@@ -28,7 +28,8 @@ use self::merge::{Merge, merge, shares};
 use crate::capture::write_atomic;
 use crate::headless_error::{HeadlessError, core_input};
 
-/// The most objects a clip holds, and the most bones an object does (§1.2).
+/// The most objects a clip holds, and the most bones an object does (§1.2), checked before
+/// any frame is read; `ftgsxr-core`'s reader and writer hold every clip to the same.
 const MAX_OBJECTS: usize = 64;
 const MAX_BONES: u16 = 256;
 
@@ -39,7 +40,7 @@ pub struct ImportObject {
     pub name: String,
     /// Its folder of PLY frames.
     pub dir: PathBuf,
-    /// Its bones, 1 to 256; an object with fewer Gaussians gets one per Gaussian.
+    /// Its bones, 1 to 256; an object with fewer primitives gets one per primitive.
     pub bones: u16,
 }
 
@@ -48,18 +49,18 @@ pub struct ImportObject {
 pub struct ImportOptions {
     /// Frames per second, > 0.
     pub fps: f64,
-    /// The most Gaussians of the whole clip (§1.7 step 2); `None` keeps them all.
+    /// The most primitives of the whole clip (§1.7 step 2); `None` keeps them all.
     pub max_gaussians: Option<usize>,
 }
 
 /// How close an object of the clip stays to its frames (§1.7 step 5): the distances between
-/// the clip as written and the frames, over every Gaussian and frame, as shares of the
+/// the clip as written and the frames, over every primitive and frame, as shares of the
 /// object's height.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ImportReport {
     /// The object's name.
     pub name: String,
-    /// Its Gaussians in the clip.
+    /// Its primitives in the clip.
     pub n: usize,
     /// The clip's frames.
     pub frames: u32,
@@ -81,7 +82,7 @@ pub struct ImportReport {
 /// # Errors
 ///
 /// `Input`, with no file written: an argument out of its limits, before any frame is read;
-/// frames that don't hold the same Gaussians, fewer than two of them, or folders with
+/// frames that don't hold the same primitives, fewer than two of them, or folders with
 /// different counts (E-IMPORT-FRAMES); a frame that can't be read (its own code and path).
 // Q-484
 pub fn import_frames(
@@ -161,7 +162,7 @@ fn check_arguments(objects: &[ImportObject], opts: &ImportOptions) -> Result<(),
     }
     if let Some(most) = opts.max_gaussians.filter(|&most| most < objects.len()) {
         let n = objects.len();
-        return fail(format!("{most} Gaussians can't hold {n} objects"));
+        return fail(format!("{most} primitives can't hold {n} objects"));
     }
     Ok(())
 }
@@ -178,7 +179,7 @@ impl Ends {
         let path = &paths[rest_frame(paths)];
         let first = frames::read_frame(&paths[0])?;
         let rest = frames::read_frame(path)?;
-        frames::size_factor(path, &rest, &first, &rest)?;
+        frames::check_frame(path, &rest, &first, &rest)?;
         Ok(Ends { first, rest })
     }
 }
@@ -192,26 +193,26 @@ struct Part {
     name: String,
     bones: u16,
     paths: Vec<PathBuf>,
-    /// The Gaussians at rest, merged when there is a merge.
+    /// The primitives at rest, merged when there is a merge.
     rest: Model,
     merge: Option<Merge>,
     /// The object's height, before any merge.
     height: f64,
     /// The size factor of each frame, 1 at the rest frame.
     factors: Vec<f64>,
-    /// The positions by frame of the Gaussians the bones are fitted on, the size factor
+    /// The positions by frame of the primitives the bones are fitted on, the size factor
     /// divided out.
     track: Vec<Vec<DVec3>>,
 }
 
-/// An object's bones, with every Gaussian's four.
+/// An object's bones, with every primitive's four.
 struct Fitted {
     bones: Bones,
     influences: Vec<Influence>,
 }
 
 impl Part {
-    /// Checks the frames, one at a time, and keeps `kept` Gaussians.
+    /// Checks the frames, one at a time, and keeps `kept` primitives.
     fn read(
         object: &ImportObject,
         paths: Vec<PathBuf>,
@@ -229,7 +230,7 @@ impl Part {
         let (mut factors, mut track) = (Vec::new(), Vec::new());
         for path in &paths {
             let frame = frames::read_frame(path)?;
-            let factor = frames::size_factor(path, &frame, &first, &whole)?;
+            let factor = frames::check_frame(path, &frame, &first, &whole)?;
             let placed = placed(&frame, merge.as_ref());
             track.push(sample.iter().map(|&i| placed[i] / factor).collect());
             factors.push(factor);
@@ -250,7 +251,7 @@ impl Part {
         })
     }
 
-    /// The Gaussians' positions in frame `t`.
+    /// The primitives' positions in frame `t`.
     fn positions(&self, t: usize) -> Result<Vec<DVec3>, HeadlessError> {
         let frame = frames::read_frame(&self.paths[t])?;
         Ok(placed(&frame, self.merge.as_ref()))
@@ -303,7 +304,7 @@ impl Part {
     }
 }
 
-/// Where a frame puts the object's Gaussians, merged when there is a merge.
+/// Where a frame puts the object's primitives, merged when there is a merge.
 fn placed(frame: &Model, merge: Option<&Merge>) -> Vec<DVec3> {
     let rows = rows(frame);
     match merge {
@@ -318,7 +319,7 @@ fn rows(model: &Model) -> Vec<DVec3> {
 }
 
 /// An object's height: the longest side of its box at rest, taken between the 0.2nd and the
-/// 99.8th percentiles of each axis; its largest Gaussian's own size when that is 0.
+/// 99.8th percentiles of each axis; its largest primitive's own size when that is 0.
 // Q-483
 fn height(rest: &Model) -> f64 {
     let n = rest.len();
@@ -336,6 +337,7 @@ fn height(rest: &Model) -> f64 {
     6.0 * f64::from(scales.fold(0.0, f32::max))
 }
 
+// Q-483
 /// Errors counted by their leading bits, so that a long clip's take no more memory than a
 /// short one's: a percentile is right to 1 part in 2048.
 struct Errors {
@@ -466,7 +468,7 @@ fn clip(parts: &[Part], fitted: &[Fitted], fps: f64) -> Model {
         sh: parts.iter().flat_map(base_colors).collect(),
         sh_degree: 0,
         time: TimeSpan {
-            tau0: 0.0,
+            tau0: 0.0, // Q-484
             tau1: (frames - 1) as f64 / fps,
             time_unit: "s".to_owned(),
         },

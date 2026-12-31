@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! §1.7 step 2: neighbouring Gaussians merged down to a target count on the rest frame, and
+//! §1.7 step 2: neighbouring primitives merged down to a target count on the rest frame, and
 //! the same merge applied to every frame (D-63).
 
 use bevy::math::{DMat3, DQuat, DVec3};
@@ -10,29 +10,29 @@ use super::math::{eigen, par_map};
 use super::neighbours::Tree;
 
 // Q-481: from here to `ROUND_SHARE`.
-/// The neighbours a Gaussian may merge with.
+/// The neighbours a primitive may merge with.
 const NEIGHBOURS: usize = 4;
 /// The cost of a squared distance as large as the two areas together.
 const DISTANCE_COST: f64 = 0.15;
 /// The cost of a squared difference of 1 between the color coefficients.
 const COLOR_COST: f64 = 0.08;
-/// The cost of a pair of equal Gaussians, so that the faint and small go first.
+/// The cost of a pair of equal primitives, so that the faint and small go first.
 const BASE_COST: f64 = 0.01;
-/// One pair per this many Gaussians in a round, at most.
+/// One pair per this many primitives in a round, at most.
 const ROUND_SHARE: usize = 5;
 
-/// Which merged Gaussian each of an object's Gaussians is part of.
+/// Which merged primitive each of an object's primitives is part of.
 pub(super) struct Merge {
-    /// The merged Gaussian, by row.
+    /// The merged primitive, by row.
     group: Vec<u32>,
     /// The row's part in its position: its opacity times its area at rest.
     weight: Vec<f64>,
-    /// The sum of the parts, by merged Gaussian.
+    /// The sum of the parts, by merged primitive.
     total: Vec<f64>,
 }
 
 impl Merge {
-    /// The merged Gaussians' positions, from the rows': the weighted mean of the members'.
+    /// The merged primitives' positions, from the rows': the weighted mean of the members'.
     pub(super) fn positions(&self, rows: &[DVec3]) -> Vec<DVec3> {
         let mut sums = vec![DVec3::ZERO; self.total.len()];
         for ((p, &g), &w) in rows.iter().zip(&self.group).zip(&self.weight) {
@@ -42,7 +42,7 @@ impl Merge {
     }
 }
 
-/// How many Gaussians each object keeps of `most` for the whole clip: its share by count,
+/// How many primitives each object keeps of `most` for the whole clip: its share by count,
 /// the remainder to the largest fractions, and at least one each. `most` is at least the
 /// number of objects.
 // Q-481
@@ -70,7 +70,7 @@ pub(super) fn shares(counts: &[usize], most: usize) -> Vec<usize> {
     kept
 }
 
-/// The merged Gaussians while they form.
+/// The merged primitives while they form.
 struct Blobs {
     position: Vec<DVec3>,
     covariance: Vec<DMat3>,
@@ -95,15 +95,15 @@ fn axes(covariance: &DMat3) -> ([f64; 3], [DVec3; 3]) {
     )
 }
 
-/// A Gaussian's area: the product of its two largest scales.
+/// A primitive's area: the product of its two largest scales.
 fn area(covariance: &DMat3) -> f64 {
     let ([_, b, c], _) = axes(covariance);
     (b * c).sqrt()
 }
 
-/// Merges `rest` down to `target` Gaussians (at least one) in rounds: the pairs of
-/// neighbours that cost least, each Gaussian in at most one, and at most a fifth of them
-/// all. Returns the merged Gaussians and what they are made of.
+/// Merges `rest` down to `target` primitives (at least one) in rounds: the pairs of
+/// neighbours that cost least, each primitive in at most one, and at most a fifth of them
+/// all. Returns the merged primitives and what they are made of.
 // Q-481
 pub(super) fn merge(rest: &Model, target: usize) -> (Model, Merge) {
     let n = rest.len();
@@ -139,7 +139,7 @@ pub(super) fn merge(rest: &Model, target: usize) -> (Model, Merge) {
 
     let count = blobs.position.len();
     let mut total = vec![0.0; count];
-    // The row of a Gaussian that merged with none.
+    // The row of a primitive that merged with none.
     let mut only = vec![0usize; count];
     for (i, (&g, w)) in group.iter().zip(&weight).enumerate() {
         total[g as usize] += w;
@@ -188,7 +188,7 @@ pub(super) fn merge(rest: &Model, target: usize) -> (Model, Merge) {
     (model, merged)
 }
 
-/// This round's pairs, at most `most`: the cheapest first, no Gaussian twice.
+/// This round's pairs, at most `most`: the cheapest first, no primitive twice.
 fn cheapest_pairs(blobs: &Blobs, most: usize) -> Vec<(usize, usize)> {
     let n = blobs.position.len();
     let tree = Tree::new(&blobs.position);
@@ -223,7 +223,7 @@ fn cheapest_pairs(blobs: &Blobs, most: usize) -> Vec<(usize, usize)> {
 
 /// Joins each pair: the pair's mean position and color, the covariance of the two together,
 /// and the opacity that keeps opacity times area, though never under the fainter one's.
-/// Returns each Gaussian's new index.
+/// Returns each primitive's new index.
 // Q-481
 fn join(blobs: &mut Blobs, pairs: &[(usize, usize)]) -> Vec<u32> {
     let n = blobs.position.len();
@@ -297,7 +297,7 @@ mod tests {
         }
     }
 
-    /// Gaussians at `at`, all of scale (0.1, 0.05, 0.02), opacity 0.5 and grey.
+    /// Primitives at `at`, all of scale (0.1, 0.05, 0.02), opacity 0.5 and grey.
     fn model(at: &[[f32; 3]]) -> Model {
         let path = ftgsxr_testkit::fixtures_dir().join("clip/ball/frame_000.ply");
         let mut m = ftgsxr_core::read_ply(&std::fs::read(path).unwrap()).unwrap();
@@ -310,7 +310,7 @@ mod tests {
         m
     }
 
-    // Two pairs side by side, one Gaussian far off: the pairs merge, the other stays as it is.
+    // Two pairs side by side, one primitive far off: the pairs merge, the other stays as it is.
     #[test]
     fn near_pairs_merge_and_keep_opacity_times_area() {
         let rest = model(&[

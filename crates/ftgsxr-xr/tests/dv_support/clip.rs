@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The synthetic skinned clip that B-10 and Dv-15 play (§3.4, §3.5, §1.12 P-6; Q-486):
-//! two moving figures side by side, their Gaussians flat discs on the figures' skin.
+//! two moving figures side by side, their primitives flat discs on the figures' skin.
 // Q-486
 
 use std::f32::consts::TAU;
@@ -118,9 +118,9 @@ fn pose(parts: &[Part], phase: f32) -> Vec<(Quat, Vec3)> {
     placed.collect()
 }
 
-/// A skinned clip of `n` Gaussians in all: two figures 1.7 m tall and 0.6 m apart, the
+/// A skinned clip of `n` primitives in all: two figures 1.7 m tall and 0.6 m apart, the
 /// second turned to face away, each of 10 parts that swing about their joints. The
-/// Gaussians are uniform on the figures' skin: discs of σ = √(area / n) along it and a
+/// primitives are uniform on the figures' skin: discs of σ = √(area / n) along it and a
 /// tenth of that across, so the figures stay covered alike at every `n`, as an import
 /// merged down to `n` keeps its area; opacity 0.6 to 0.99, SH degree 0.
 // Q-486
@@ -135,7 +135,7 @@ pub fn two_figures(n: usize) -> Model {
         (Quat::from_rotation_y(TAU / 2.0), Vec3::new(0.3, 0.0, 0.0)),
     ];
     let mut draw = Draw(15);
-    // The exchange fixtures' conventions and a row for each Gaussian.
+    // The exchange fixtures' conventions and a row for each primitive.
     let mut m = ftgsxr_testkit::random_model(15, n, 0);
     let zero = Aabb {
         min: Vec3::ZERO,
