@@ -7,7 +7,10 @@
 
 use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, FRAC_PI_4, PI};
 
-use ftgsxr_core::{Aabb, BonePose, ClipObject, Quat, Skin, Vec3, bones_at, skinned};
+use ftgsxr_core::{
+    Aabb, BonePose, ClipObject, Quat, Skin, Vec3, bones_at, open_model, quat_from_wxyz, skinned,
+};
+use ftgsxr_testkit::{fixtures_dir, probe};
 
 const TOL: f32 = 1e-5;
 /// The stored value of a component of 1.
@@ -263,4 +266,29 @@ fn u45_a_blend_that_vanishes_takes_the_first_bone() {
     let q = Quat::from_rotation_x(PI / 5.0);
     let (_, r, _) = at(&s, 3.0, Vec3::ZERO, q);
     assert_turn(r, Quat::from_rotation_z(FRAC_PI_2) * q);
+}
+
+/// The committed clip at the times of R-23, between frames and past the last one too, against
+/// the Gaussians `tools/fixtures/make_clip_renders.py` posed for openftgs from E19's text.
+#[test]
+fn u45_the_committed_clip_as_the_script_poses_it() {
+    let clip = open_model(&fixtures_dir().join("clip/two.safetensors")).unwrap();
+    let skin = clip.skin.as_ref().unwrap();
+    let (posed, request) = probe("R23_clip");
+    let n = clip.len();
+    assert_eq!(posed.len(), n * request.items.len());
+    for (k, item) in request.items.iter().enumerate() {
+        let bones = bones_at(skin, clip.time.tau0, item.timestamp);
+        for row in 0..n {
+            let there = k * n + row;
+            assert_eq!(posed.time_center[there], item.timestamp);
+            let rest = Vec3::from_array(clip.position[row]);
+            let (p, q) = skinned(skin, row, rest, quat_from_wxyz(clip.rotation[row]), &bones);
+            assert_vec(p, Vec3::from_array(posed.position[there]));
+            assert_turn(q, quat_from_wxyz(posed.rotation[there]));
+            let size = bones[usize::from(skin.bones[row][0])].scale;
+            let scale = Vec3::from_array(clip.scale[row]) * size;
+            assert_vec(scale, Vec3::from_array(posed.scale[there]));
+        }
+    }
 }
