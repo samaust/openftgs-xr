@@ -109,6 +109,7 @@ pub fn random_model(seed: u64, n: usize, degree: u8) -> Model {
         producer: "ftgsxr-testkit".to_owned(),
         identity: [0; 32],
         kind: ModelKind::ExchangeFile,
+        skin: None,
     };
     let (ln_lo, ln_hi) = (0.005f64.ln(), 0.1f64.ln());
     for &keep in &persistent {

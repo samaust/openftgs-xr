@@ -18,7 +18,7 @@ use ftgsxr_core::{Model, ModelInfo, ModelKind, read_checkpoint, read_exchange};
 use ftgsxr_io::{
     DocumentProvider, DocumentSource, Entry, EntryKind, HttpClient, HttpIndex, IoError,
     ListingFlavor, LocalDir, ModelBytes, ModelRef, ModelSource, Progress, SourceSpec, TlsRoots,
-    open_ref, open_source,
+    open_ref, open_source, parse_html_listing,
 };
 use ftgsxr_testkit::{
     LocalServer, ServedListing, fixtures_dir, process_dir, scratch_dir, serve_fixtures,
@@ -591,6 +591,42 @@ fn u31_http_index_info_reads_8_plus_header_length_bytes() {
         let fetched: u64 = records.iter().map(|r| r.body_bytes).sum();
         assert_eq!(fetched, 8 + n, "8 + header-length bytes on the wire");
         assert!(fetched < whole.len() as u64);
+    }
+}
+
+/// §1.5, Q-477: a clip on the wire. Its name says an exchange model; its header-only read,
+/// two range requests as for any model, says a clip, with its frames and duration; the whole
+/// file is fetched by either kind.
+#[test]
+fn u31_http_index_info_of_a_clip_uses_range_requests_alone() {
+    let server = serve_fixtures();
+    let base = Url::parse(&server.url_of("clip/")).unwrap();
+    let source = HttpIndex::new(base.clone(), ListingFlavor::Html, client("clip"));
+    let listed = parse_html_listing(r#"<a href="two.safetensors">two</a>"#, &base).unwrap();
+    assert_eq!(listed[0].kind, EntryKind::Exchange);
+    let whole = fs::read(fixtures_dir().join("clip/two.safetensors")).unwrap();
+    let n = u64::from_le_bytes(whole[..8].try_into().unwrap());
+    let as_clip = Entry {
+        kind: EntryKind::Clip,
+        ..listed[0].clone()
+    };
+    for entry in [&listed[0], &as_clip] {
+        let before = server.requests().len();
+        let info = source.info(entry).expect("the header-only information");
+        let kind = ModelKind::Clip {
+            frame_rate: 8.0,
+            frames: 9,
+        };
+        assert_eq!((info.kind, info.n, info.sh_degree), (kind, 400, 0));
+        assert_eq!((info.time.tau0, info.time.tau1), (1.5, 2.5));
+        assert_eq!(info.file_bytes, whole.len() as u64);
+        let records = server.requests()[before..].to_vec();
+        assert!(records.iter().all(|r| r.status == 206));
+        let ranges: Vec<_> = records.iter().map(|r| r.header("Range")).collect();
+        let header = format!("bytes=8-{}", 8 + n - 1);
+        assert_eq!(ranges, [Some("bytes=0-7"), Some(header.as_str())]);
+        let (_, bytes, _) = fetch_all(&source, entry);
+        assert!(owned(&bytes) == whole, "the whole file");
     }
 }
 

@@ -720,7 +720,7 @@ pub(crate) struct UiState {
     pub(crate) line: Vec<(Toast, f64)>,
     /// The Library tab's filters.
     pub(crate) filter_name: String,
-    pub(crate) filter_kinds: [bool; 4],
+    pub(crate) filter_kinds: [bool; 5],
     /// Load the next model reduced to the budget (D-13).
     pub(crate) reduce: bool,
     /// The Library tab's new source: an HTTP index URL or a local folder path (§1.5
@@ -753,7 +753,7 @@ impl Default for UiState {
             hidden_frames: 0,
             line: Vec::new(),
             filter_name: String::new(),
-            filter_kinds: [true; 4],
+            filter_kinds: [true; 5],
             reduce: false,
             new_source: String::new(),
             page: None,

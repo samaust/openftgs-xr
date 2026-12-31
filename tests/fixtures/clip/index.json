@@ -1,0 +1,13 @@
+{
+  "format": "ftgsxr-index",
+  "version": 1,
+  "entries": [
+    {
+      "name": "two",
+      "path": "two.safetensors",
+      "kind": "ftgsxr-clip",
+      "size": 11992,
+      "sha256": "a20b30f729dcbc02512373886f34a23c48f31a12baf95aa4c18ba28df2b7247f"
+    }
+  ]
+}

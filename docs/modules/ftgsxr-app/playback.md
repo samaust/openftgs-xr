@@ -8,6 +8,7 @@ How `ftgsxr_app::playback` meets §1.6's clock and per-instance time (E9, D-32) 
 
 - **Speed and loop.** `SpeedUp` and `SpeedDown` step through a fixed preset list (`speed_preset`); the loop mode last set is kept in a crate-private `LoopSetting`, which `CycleLoop` steps from and `persist` saves (Q-176). The range last set is kept in `RangeSetting`, since `Clock` does not report it (Q-204).
 - **Offsets.** Any finite offset is set; a non-finite one is refused (Q-177).
+- **Skinned clips.** A clip holds its first and last frame outside its span, in `extrapolate` mode too, since there is no motion to continue (E9, E19): the clock clamps its `SplatTime.tau` and clears `extrapolating`, so the HUD doesn't claim otherwise. Its Δ\_frame is one over its frame rate.
 - **Frame steps.** A step moves by Δ_frame of the crate-private `StepTarget` instance when it is timed, else by the smallest Δ_frame over the timed instances, else D-32's default (Q-175). Δ_frame is `LoadedModel.frame_step_s` (Q-174). Nothing fills `StepTarget` from `manipulate`'s `Selected` yet, so a step uses the smallest Δ_frame; this is a gap, reported to the owner, not a decision.
 - **Warnings.** A refused speed or offset, and an unknown time unit (once per instance as it loads), are a crate-private `PlaybackWarning` that `ui` turns into a warning toast (Q-217).
 

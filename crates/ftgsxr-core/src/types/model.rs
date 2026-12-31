@@ -6,7 +6,7 @@
 use glam::{DVec3, Vec3};
 use rayon::prelude::*;
 
-use super::{CoreError, RenderConventions, TimeSpan};
+use super::{CoreError, RenderConventions, Skin, TimeSpan};
 
 /// An exchange model in memory (§1.2): physical values in raw time units; row i is
 /// primitive i. Every reader produces one, validated (`Model::validate`).
@@ -41,9 +41,12 @@ pub struct Model {
     pub identity: [u8; 32],
     /// Which reader produced the model, with a checkpoint's hints.
     pub kind: ModelKind,
+    /// A skinned clip's bones and motion, `Some` for that kind alone; the rows then hold
+    /// the rest values and move by E19 in place of E1 to E3 (§1.2, D-59).
+    pub skin: Option<Skin>,
 }
 
-/// Which of §1.2's three files a model came from.
+/// Which of §1.2's four files a model came from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ModelKind {
     /// An exchange model `ftgs-if`.
@@ -57,6 +60,13 @@ pub enum ModelKind {
     },
     /// A PLY snapshot (D-41).
     Ply,
+    /// A skinned clip `ftgsxr-clip` (D-59).
+    Clip {
+        /// Frames per second.
+        frame_rate: f64,
+        /// F, the number of frames.
+        frames: u32,
+    },
 }
 
 /// What the file's header alone tells (§1.5 header-only information).
@@ -218,9 +228,13 @@ impl Model {
     /// \[time_center − h, time_center + h\] ∩ \[τ₀, τ₁\], h = duration·√(2 ln(σ/α_skip))
     /// (E2's cull, without the temporal index's widening), and not counted when that
     /// interval is empty; with a single timestamp every row with σ > α_skip is counted at
-    /// τ₀. When no row is counted, every row is, over \[τ₀, τ₁\] (D-42).
+    /// τ₀. When no row is counted, every row is, over \[τ₀, τ₁\] (D-42). A skinned clip's is
+    /// the file's `model_bounds` (§1.2, E19).
     // D-42
     pub fn bounds(&self) -> Aabb {
+        if let Some(skin) = &self.skin {
+            return skin.model_bounds;
+        }
         let rows = self.counted_rows();
         let one = |&(i, a, b): &(usize, f64, f64)| {
             let pa = self.position_at(i, a);
@@ -244,9 +258,12 @@ impl Model {
     /// margin. The rows are `bounds`'s; in its fallback (no counted row) every row's
     /// interval is \[τ₀, τ₁\], so its midpoint is (τ₀ + τ₁)/2. `bounds` when B_c's longest
     /// side is 0 (a single counted row, or all of them at one point), and for a model
-    /// without rows.
+    /// without rows. A skinned clip's is the file's `content_bounds` (§1.2, E19).
     // D-42
     pub fn content_bounds(&self) -> Aabb {
+        if let Some(skin) = &self.skin {
+            return skin.content_bounds;
+        }
         let rows = self.counted_rows();
         let mid = |&(i, a, b): &(usize, f64, f64)| self.position_at(i, 0.5 * (a + b));
         let points: Vec<Vec3> = if rows.len() >= PARALLEL_ROWS {
@@ -299,6 +316,8 @@ impl Model {
     /// rotation norms > 10⁻⁸; opacities in (0, 1) (E-FILE-VALUE); with a single timestamp
     /// every time center τ₀ and every velocity 0 (E-FILE-SINGLE, openftgs D-71); the
     /// conventions' numbers finite and the background in \[0, 1\] (E-FILE-VALUE, Q-8).
+    /// A skinned clip's own rules (degree 0, the skin's arrays, bounds, objects, bones,
+    /// weights and size factors) come before the conventions; its codes are §1.15's.
     /// The container rules (format, version, keys, dtypes) are the readers'.
     pub fn validate(&self) -> Result<(), CoreError> {
         self.validate_rows(self.len() >= PARALLEL_ROWS)
@@ -400,7 +419,27 @@ impl Model {
             }
         }
 
+        self.validate_skin()?;
         self.validate_conventions()
+    }
+
+    /// §1.2's rules on a skinned clip: `skin` and the kind go together, the degree is 0
+    /// (D-62) and the skin's own rules hold (`Skin::validate`).
+    fn validate_skin(&self) -> Result<(), CoreError> {
+        let clip = matches!(self.kind, ModelKind::Clip { .. });
+        match &self.skin {
+            None if clip => Err(CoreError::Keys("bones".to_owned())),
+            None => Ok(()),
+            Some(_) if !clip => Err(CoreError::Format(format!(
+                "bones in a model of kind {:?}",
+                self.kind
+            ))),
+            Some(_) if self.sh_degree != 0 => Err(CoreError::Sh(format!(
+                "sh_degree {} in a skinned clip",
+                self.sh_degree
+            ))),
+            Some(skin) => skin.validate(self.len()),
+        }
     }
 
     /// The conventions block's rule (§1.2, openftgs D-84) and its numbers finite (Q-8).
@@ -479,6 +518,7 @@ mod tests {
             producer: String::new(),
             identity: [0; 32],
             kind: ModelKind::ExchangeFile,
+            skin: None,
         }
     }
 

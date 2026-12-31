@@ -40,11 +40,13 @@ fn validate_prints_one_line_per_model() {
     let p1 = fixtures_dir().join("probes/P1.safetensors");
     let ckpt = fixtures_dir().join("checkpoint/tiny");
     let ply = fixtures_dir().join("checkpoint/tiny.tau0.ply");
+    let clip = fixtures_dir().join("clip/two.safetensors");
     let o = ftgsxr(&[
         "validate",
         p1.to_str().unwrap(),
         ckpt.to_str().unwrap(),
         ply.to_str().unwrap(),
+        clip.to_str().unwrap(),
     ]);
     assert_eq!(
         o.status.code(),
@@ -54,7 +56,9 @@ fn validate_prints_one_line_per_model() {
     );
     let out = stdout(&o);
     let lines: Vec<&str> = out.lines().collect();
-    assert_eq!(lines.len(), 3, "{out}");
+    assert_eq!(lines.len(), 4, "{out}");
+    let own = format!("{}: kind ftgsxr-clip, N 400, ", clip.display());
+    assert!(lines[3].starts_with(&own), "{out}");
     assert!(
         lines[0].starts_with(&format!("{}: kind ftgs-if, N ", p1.display())),
         "{out}"
@@ -179,6 +183,86 @@ fn export_writes_the_file() {
             fs::read(&input).unwrap(),
             "{command}"
         );
+    }
+}
+
+/// §1.7's two forms of `import` for PLY frames: one line per object, the 0.2 % warning, the
+/// first form's object named after its folder, and the frames refused with exit 2 (Q-484).
+#[test]
+fn import_makes_a_clip_from_frames() {
+    let dir = scratch_dir(env!("CARGO_TARGET_TMPDIR"), crate::test_file_stem(), "clip");
+    let frames = |name: &str| fixtures_dir().join("clip").join(name);
+    let walker = frames("walker").to_str().unwrap().to_owned();
+    let ball = frames("ball").to_str().unwrap().to_owned();
+    let out = dir.join("out.safetensors");
+    let out = out.to_str().unwrap();
+
+    let o = ftgsxr(&["import", &walker, out, "--fps", "8", "--bones", "3"]);
+    let err = String::from_utf8(o.stderr.clone()).unwrap();
+    assert_eq!((o.status.code(), err.as_str()), (Some(0), ""));
+    let text = stdout(&o);
+    assert!(text.starts_with("walker: 300 primitives, 9 frames, position error 0."));
+    assert_eq!(text.lines().count(), 1, "{text}");
+
+    // One bone can't bend the walker: the import warns.
+    let walker = format!("person={walker},1");
+    let ball = format!("ball={ball},1");
+    let o = ftgsxr(&[
+        "import",
+        "--object",
+        &walker,
+        "--object",
+        &ball,
+        out,
+        "--fps",
+        "8",
+        "--max-gaussians",
+        "200",
+    ]);
+    assert_eq!(o.status.code(), Some(0));
+    let text = stdout(&o);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(lines[0].starts_with("person: 150 primitives, 9 frames, "));
+    assert!(lines[1].starts_with("ball: 50 primitives, 9 frames, "));
+    let err = String::from_utf8(o.stderr).unwrap();
+    assert!(err.starts_with("ftgsxr: warning: person: "), "{err}");
+    assert_eq!(err.lines().count(), 1, "{err}");
+
+    let bad = dir.join("missing.safetensors");
+    let bad = bad.to_str().unwrap();
+    let frames_dir = frames("walker").to_str().unwrap().to_owned();
+    let model = frames("two.safetensors").to_str().unwrap().to_owned();
+    for (args, code) in [
+        // No --fps; two paths beside --object; --fps for a model; --bones beside --object.
+        (vec!["import", &frames_dir, bad], "error:"),
+        (
+            vec!["import", "--object", &ball, bad, bad, "--fps", "8"],
+            "error:",
+        ),
+        (vec!["import", &model, bad, "--fps", "8"], "error:"),
+        (
+            vec![
+                "import", "--object", &ball, bad, "--fps", "8", "--bones", "3",
+            ],
+            "error:",
+        ),
+        (
+            vec![
+                "import", "--object", &ball, "--object", &ball, bad, "--fps", "8",
+            ],
+            "ftgsxr: E-FILE-FORMAT: two objects are named",
+        ),
+        (
+            vec!["import", "--object", &ball, bad, "--fps", "0"],
+            "ftgsxr: E-FILE-FORMAT: the frame rate",
+        ),
+    ] {
+        let o = ftgsxr(&args);
+        let err = String::from_utf8(o.stderr).unwrap();
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {err}");
+        assert!(err.starts_with(code), "{args:?}: {err}");
+        assert!(!Path::new(bad).exists());
     }
 }
 
@@ -348,15 +432,20 @@ fn gpu_r15_render_writes_the_renders_file() {
 #[test]
 fn bench_refuses_a_name_the_desktop_does_not_run() {
     // Q-103: clap accepts §3.5's names only; a usage error exits 2.
-    let o = ftgsxr(&["bench", "B-10"]);
+    let o = ftgsxr(&["bench", "B-11"]);
     assert_eq!(o.status.code(), Some(2));
 }
 
 #[test]
 fn bench_b2_on_the_desktop_names_the_dv_test() {
-    // Q-406, Q-435: B-2, B-7 and B-8 run on the headset, in the session: on the desktop
-    // they are `Input` (exit 2), naming the `dv` test that runs them, before any GPU work.
-    for (name, test) in [("B-2", "dv_b2_"), ("B-7", "dv_b7_"), ("B-8", "dv_b8_")] {
+    // Q-406, Q-435, Q-486: B-2, B-7, B-8 and B-10 run on the headset, in the session: on
+    // the desktop they are `Input` (exit 2), naming the `dv` test that runs them, before any GPU work.
+    for (name, test) in [
+        ("B-2", "dv_b2_"),
+        ("B-7", "dv_b7_"),
+        ("B-8", "dv_b8_"),
+        ("B-10", "dv_b10_"),
+    ] {
         let o = ftgsxr(&["bench", name]);
         assert_eq!(o.status.code(), Some(2), "{name}");
         let err = String::from_utf8_lossy(&o.stderr);

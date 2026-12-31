@@ -307,7 +307,7 @@ fn p1_count(budget: u64) -> u64 {
         sh_cap: Some(SplatTierState::of(&tier).sh_cap),
         ..tier.layout
     };
-    budget / ftgsxr_core::memory_estimate(1, model.sh_degree, &opts, false).static_bytes
+    budget / ftgsxr_core::memory_estimate(1, model.sh_degree, &opts, false, false).static_bytes
 }
 
 /// P1's rows and the static bytes all of them take under `desktop`'s layout at its SH cap,
@@ -320,7 +320,7 @@ fn p1_full_bytes() -> (u64, u64) {
         ..tier.layout
     };
     let n = model.len() as u64;
-    let bytes = ftgsxr_core::memory_estimate(n, model.sh_degree, &opts, false).static_bytes;
+    let bytes = ftgsxr_core::memory_estimate(n, model.sh_degree, &opts, false, false).static_bytes;
     (n, bytes)
 }
 

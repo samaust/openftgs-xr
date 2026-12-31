@@ -5,7 +5,7 @@
 
 use bevy::log::warn;
 use bevy::render::render_resource::{BufferDescriptor, BufferUsages};
-use ftgsxr_core::{GpuArrays, RenderConventions, SH_BINDINGS, TemporalIndex};
+use ftgsxr_core::{GpuArrays, RenderConventions, SH_BINDINGS, Skin, TemporalIndex};
 
 use super::device::{Reservation, SplatDevice};
 use super::error::RenderError;
@@ -86,8 +86,18 @@ pub(crate) struct ModelBuffers {
     pub(crate) scale: wgpu::Buffer,
     pub(crate) rotation: wgpu::Buffer,
     pub(crate) opacity: wgpu::Buffer,
+    /// A skinned clip's bones and weights (E19); empty without `skin`.
+    pub(crate) skin: wgpu::Buffer,
     pub(crate) sh: wgpu::Buffer,
     pub(crate) uniform: wgpu::Buffer,
+}
+
+/// Where a skinned clip's motion lies: a long clip's is large, so a model uploaded from
+/// shared arrays reads theirs and makes no second copy.
+enum Motion {
+    None,
+    Own(Box<Skin>),
+    Shared(std::sync::Arc<GpuArrays>),
 }
 
 /// One model on the GPU (§2.1): the SoA buffers of `GpuArrays`, the temporal index, one
@@ -108,6 +118,8 @@ pub struct GpuModel {
     pub(crate) speed_p99: f32,
     /// The bytes of one SH range, W · 4, on the model's device (Q-377).
     pub(crate) sh_range_bytes: u64,
+    /// A skinned clip's bones and their motion, which stay in CPU memory (§1.4 stage 1).
+    motion: Motion,
     n: u32,
     /// The model's static bytes, reserved on its device until the model is dropped (Q-74).
     reservation: Reservation,
@@ -115,9 +127,7 @@ pub struct GpuModel {
 
 /// The bytes `arrays` holds: §1.12's static bytes per primitive times N (Q-23).
 fn static_bytes(a: &GpuArrays) -> u64 {
-    let f32s = (a.position.len() + a.time_center.len() + a.duration.len()) * 4;
-    let packed = a.velocity.len() + a.scale.len() + a.rotation.len() + a.opacity.len() + a.sh.len();
-    (f32s + packed) as u64
+    (0..FIELDS).map(|i| field(a, i).len() as u64).sum()
 }
 
 /// The bytes of a field's buffer holding `len` bytes: padded to whole words, at least one
@@ -146,6 +156,14 @@ fn storage_buffer(dev: &SplatDevice, label: &str, mut bytes: Vec<u8>) -> wgpu::B
 }
 
 fn f32_buffer(dev: &SplatDevice, label: &str, values: &[f32]) -> wgpu::Buffer {
+    storage_buffer(
+        dev,
+        label,
+        values.iter().flat_map(|v| v.to_le_bytes()).collect(),
+    )
+}
+
+fn u32_buffer(dev: &SplatDevice, label: &str, values: &[u32]) -> wgpu::Buffer {
     storage_buffer(
         dev,
         label,
@@ -289,6 +307,15 @@ fn reserve_logged(dev: &SplatDevice, arrays: &GpuArrays) -> Result<Reservation, 
 }
 
 impl GpuModel {
+    /// A skinned clip's bones and their motion; `None` for any other model.
+    pub(crate) fn motion(&self) -> Option<&Skin> {
+        match &self.motion {
+            Motion::None => None,
+            Motion::Own(skin) => Some(skin),
+            Motion::Shared(arrays) => arrays.motion.as_ref(),
+        }
+    }
+
     /// Uploads `arrays` (packed by `pack_for_gpu` in the order `index` was built for) with
     /// the model's conventions in its uniform block (D-39).
     ///
@@ -337,6 +364,11 @@ impl GpuModel {
             scale: byte_buffer(dev, "ftgsxr scale", &arrays.scale),
             rotation: byte_buffer(dev, "ftgsxr rotation", &arrays.rotation),
             opacity: byte_buffer(dev, "ftgsxr opacity", &arrays.opacity),
+            skin: u32_buffer(
+                dev,
+                "ftgsxr skin",
+                arrays.skin.as_deref().unwrap_or_default(),
+            ),
             sh: byte_buffer(dev, "ftgsxr sh", &arrays.sh),
             uniform,
         };
@@ -349,6 +381,10 @@ impl GpuModel {
             conventions: conv.clone(),
             speed_p99: speed_percentile_99(arrays),
             sh_range_bytes: sh_range,
+            motion: arrays
+                .motion
+                .clone()
+                .map_or(Motion::None, |m| Motion::Own(Box::new(m))),
             n: arrays.n,
             reservation,
         })
@@ -367,10 +403,12 @@ impl GpuModel {
     }
 }
 
-/// The eight `GpuArrays` fields in `ModelBuffers` order, as the bytes their buffers hold.
+/// The nine `GpuArrays` fields in `ModelBuffers` order, as the bytes their buffers hold.
 enum FieldBytes<'a> {
     /// Float32 values, written little-endian.
     F32(&'a [f32]),
+    /// Whole words, written little-endian.
+    U32(&'a [u32]),
     /// Packed bytes (float32 or half, Q-22).
     Bytes(&'a [u8]),
 }
@@ -379,6 +417,7 @@ impl FieldBytes<'_> {
     fn len(&self) -> usize {
         match self {
             FieldBytes::F32(v) => v.len() * 4,
+            FieldBytes::U32(v) => v.len() * 4,
             FieldBytes::Bytes(b) => b.len(),
         }
     }
@@ -390,6 +429,10 @@ impl FieldBytes<'_> {
                 .iter()
                 .flat_map(|x| x.to_le_bytes())
                 .collect(),
+            FieldBytes::U32(v) => v[start / 4..end.div_ceil(4)]
+                .iter()
+                .flat_map(|x| x.to_le_bytes())
+                .collect(),
             FieldBytes::Bytes(b) => b[start..end].to_vec(),
         };
         out.resize((end - start).div_ceil(4) * 4, 0);
@@ -397,7 +440,7 @@ impl FieldBytes<'_> {
     }
 }
 
-const FIELDS: usize = 8;
+const FIELDS: usize = 9;
 /// The SH array's index in `field` order.
 const SH: usize = FIELDS - 1;
 
@@ -410,6 +453,7 @@ const FIELD_NAMES: [&str; FIELDS] = [
     "scale",
     "rotation",
     "opacity",
+    "skin",
     "sh",
 ];
 
@@ -422,6 +466,7 @@ fn field(a: &GpuArrays, i: usize) -> FieldBytes<'_> {
         4 => FieldBytes::Bytes(&a.scale),
         5 => FieldBytes::Bytes(&a.rotation),
         6 => FieldBytes::Bytes(&a.opacity),
+        7 => FieldBytes::U32(a.skin.as_deref().unwrap_or_default()),
         _ => FieldBytes::Bytes(&a.sh),
     }
 }
@@ -435,6 +480,7 @@ fn field_buffer(b: &ModelBuffers, i: usize) -> &wgpu::Buffer {
         4 => &b.scale,
         5 => &b.rotation,
         6 => &b.opacity,
+        7 => &b.skin,
         _ => &b.sh,
     }
 }
@@ -503,7 +549,8 @@ impl ModelUpload {
             scale: buffer("ftgsxr scale", len(4)),
             rotation: buffer("ftgsxr rotation", len(5)),
             opacity: buffer("ftgsxr opacity", len(6)),
-            sh: buffer("ftgsxr sh", len(7)),
+            skin: buffer("ftgsxr skin", len(7)),
+            sh: buffer("ftgsxr sh", len(8)),
             uniform,
         };
         let model = GpuModel {
@@ -515,6 +562,10 @@ impl ModelUpload {
             conventions: conv.clone(),
             speed_p99,
             sh_range_bytes: sh_range,
+            motion: match arrays.motion {
+                Some(_) => Motion::Shared(std::sync::Arc::clone(&arrays)),
+                None => Motion::None,
+            },
             n: arrays.n,
             reservation,
         };
@@ -594,6 +645,8 @@ mod tests {
             rotation: vec![],
             opacity: vec![],
             sh: vec![],
+            skin: None,
+            motion: None,
         }
     }
 
@@ -622,6 +675,8 @@ mod tests {
             rotation: b(8 * n_, 7),
             opacity: b(2 * n_ + 2, 11),
             sh: b(6 * n_ + 2, 13),
+            skin: None,
+            motion: None,
         }
     }
 
@@ -646,6 +701,7 @@ mod tests {
             producer: String::new(),
             identity: [0; 32],
             kind: ftgsxr_core::ModelKind::ExchangeFile,
+            skin: None,
         };
         TemporalIndex::build(&model).0
     }
@@ -1089,6 +1145,8 @@ mod tests {
             rotation: vec![],
             opacity: vec![],
             sh: vec![],
+            skin: None,
+            motion: None,
         };
         let bytes = model_uniform(&arrays, &conv, 4096);
         let word = |i: usize| <[u8; 4]>::try_from(&bytes[4 * i..4 * i + 4]).unwrap();

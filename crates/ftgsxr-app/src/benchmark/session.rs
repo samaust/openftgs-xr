@@ -12,9 +12,10 @@
 //! pose the instance for each of the view's 72 steps where the eyes' midpoint sees it as
 //! orbit camera k does, 8 frames of warm-up and 30 held, gathering each distinct
 //! statistics block's GPU times and the runtime's counters (`HudData.runtime_counters`).
-//! B-9 times the startup to the first frame drawn of `model` (Q-222); Dv-5 (`dv5`,
-//! Q-438) plays `model` where orbit camera 0 sees it and judges P-1, P-3 and P-4. At the end the
-//! settings the run changed are restored and given time to save.
+//! B-9 times the startup to the first frame drawn of `model` (Q-222). `play` holds the runs
+//! that play `model` over its span: Dv-5 (Q-438), where orbit camera 0 sees it, judging
+//! P-1, P-3 and P-4, and on a skinned clip held ahead Dv-15, judging P-6, and B-10 (Q-486).
+//! At the end the settings the run changed are restored and given time to save.
 // Q-406, Q-407, Q-432, Q-434
 
 use std::path::{Path, PathBuf};
@@ -43,7 +44,7 @@ use crate::manipulate::head_candidate;
 use crate::persist::SettingsRes;
 use crate::ui::{FeatureState, HudData, Lighting, XrDisplay, XrFeatures};
 
-pub(crate) mod dv5;
+mod play;
 pub(crate) mod protocol;
 
 use protocol::{
@@ -52,9 +53,9 @@ use protocol::{
 };
 
 /// The session benchmark the Quest's runner names (Q-406): `AppPlugin` runs `name`
-/// (B-2, B-7, B-8 or B-9, or Dv-5's run, Q-438) in the XR session on the model at `model`, writes its
-/// `ftgsxr-bench` file at `out` with `headset` as `machine.headset`, and fills `result`,
-/// `Err` with the failure's text.
+/// (B-2, B-7, B-8, B-9 or B-10, or Dv-5's or Dv-15's run, Q-438, Q-486) in the XR session on
+/// the model at `model`, writes its `ftgsxr-bench` file at `out` with `headset` as
+/// `machine.headset`, and fills `result`, `Err` with the failure's text.
 // Q-406
 #[derive(Resource)]
 pub struct SessionBench {
@@ -97,7 +98,7 @@ const MEASURES: [(&str, &str); 3] = [
 pub(crate) fn add(app: &mut App) {
     app.add_systems(Last, run)
         .add_observer(on_event)
-        .add_observer(dv5::on_event);
+        .add_observer(play::on_event);
 }
 
 /// The model's figures the run needs, read once.
@@ -218,8 +219,8 @@ fn run(world: &mut World) {
         step_run(world);
     } else if world.contains_resource::<B9>() {
         step_b9(world);
-    } else if world.contains_resource::<dv5::Dv5>() {
-        dv5::step(world);
+    } else if world.contains_resource::<play::PlayRun>() {
+        play::step(world);
     } else {
         start(world);
     }
@@ -248,9 +249,9 @@ fn start(world: &mut World) {
         );
         return;
     };
-    if name == dv5::NAME {
-        // Q-438
-        return dv5::start(world, out, headset, path);
+    if let Some(plan) = play::Plan::named(&name) {
+        // Q-438, Q-486
+        return play::start(world, plan, out, headset, path);
     }
     if name == "B-9" {
         // Q-434: the probe loads at once; it is read for its figures afterwards.
@@ -276,7 +277,7 @@ fn start(world: &mut World) {
         return finish(
             world,
             Err(format!(
-                "E-FILE-FORMAT: {name}: not a session benchmark (B-2, B-7, B-8, B-9, Dv-5)"
+                "E-FILE-FORMAT: {name}: not a session benchmark (B-2, B-7, B-8, B-9, B-10, Dv-5, Dv-15)"
             )),
         );
     };
@@ -359,8 +360,13 @@ fn head(world: &mut World) -> Option<Pose> {
 
 /// Poses `instance` where `camera` (model space) sees it from the head, at `tau`.
 fn pose_instance(world: &mut World, instance: Entity, camera: Pose, tau: f64) {
-    let Some(head) = head(world) else { return };
-    let m = transplant(head, camera);
+    if let Some(head) = head(world) {
+        place(world, instance, transplant(head, camera), tau);
+    }
+}
+
+/// Poses `instance` at `m` in the stage, at `tau`.
+fn place(world: &mut World, instance: Entity, m: Pose, tau: f64) {
     if let Some(mut t) = world.get_mut::<Transform>(instance) {
         *t = Transform {
             translation: m.translation,

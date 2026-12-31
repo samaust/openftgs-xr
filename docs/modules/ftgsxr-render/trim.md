@@ -28,6 +28,8 @@ In `cull.wgsl`, both cull entry points run `trim_keeps` on the moved center in m
 
 `trimmed_bounds` (in `layout.rs`) shares E10's visible interval with `Model::bounds` (the crate-private `visible_interval`, here in rebased time), applies E10's fallback the same way, and shares the percentile box with `Model::content_bounds` (`percentile_box`). It clips each counted row's visible interval to the trim: slab clipping for a box, a quadratic for a sphere. Both shapes are convex and the motion is linear, so the kept part is a single interval.
 
+**A skinned clip** has no visible intervals. `trimmed_bounds` takes its positions at the frames its own boxes look at (E10 as E19 reads it, Q-485), keeps those that lie inside the trim, and builds both boxes from them with the code that gave the clip's untrimmed ones (`skin.rs`' `clip_boxes`). A row that passes through the trim between two of those frames isn't seen, as it isn't by the untrimmed box. In the cull, the trim tests a clip's row at its place at τ, as any other's.
+
 ## Who reads `SplatBounds`
 
 Every per-instance use of the model box reads `SplatBounds` (§1.5 Poses):

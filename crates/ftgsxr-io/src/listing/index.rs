@@ -62,6 +62,7 @@ fn entry(value: &Value, base: &Url) -> Result<Entry, IoError> {
         "ftgs-if" => EntryKind::Exchange,
         "ftgs-checkpoint" => EntryKind::Checkpoint,
         "ply" => EntryKind::Ply,
+        "ftgsxr-clip" => EntryKind::Clip,
         other => return Err(schema(base, format!("unknown kind {other:?}"))),
     };
     let size = match map.get("size") {

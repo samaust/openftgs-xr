@@ -277,5 +277,6 @@ fn activate(bytes: &[u8], m: &Manifest) -> Result<Model, CoreError> {
             spatial_scale: m.spatial_scale,
             frame_dt: m.frame_dt,
         },
+        skin: None,
     })
 }

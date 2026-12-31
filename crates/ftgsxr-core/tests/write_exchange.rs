@@ -42,6 +42,7 @@ fn two_rows() -> Model {
         producer: "openftgs 0.3.1".to_owned(),
         identity: [0; 32],
         kind: ModelKind::Ply,
+        skin: None,
     }
 }
 
@@ -57,6 +58,7 @@ fn assert_round_trip(model: &Model, written: &Model, bytes: &[u8], what: &str) {
         producer: our_producer(),
         identity: sha256(bytes),
         kind: ModelKind::ExchangeFile,
+        skin: None,
         ..model.clone()
     };
     assert_eq!(written, &expected, "{what}");
@@ -146,6 +148,7 @@ fn encode_exchange_keeps_the_producer_and_writes_unchecked() {
     let expected = Model {
         identity: sha256(&bytes),
         kind: ModelKind::ExchangeFile,
+        skin: None,
         ..model.clone()
     };
     assert_eq!(read_exchange(&bytes).unwrap(), expected);

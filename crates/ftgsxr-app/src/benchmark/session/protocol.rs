@@ -25,6 +25,21 @@ pub(crate) fn transplant(head: Pose, camera: Pose) -> Pose {
     }
 }
 
+/// The instance's pose that fits the content box `bounds` to 1 m (its longest side, §1.5
+/// Poses) and holds the box's center `distance` metres straight ahead of `head`, the
+/// model's axes along the head's (Q-486).
+// Q-486
+pub(crate) fn ahead(head: Pose, bounds: &Aabb, distance: f32) -> Pose {
+    let scale = 1.0 / (bounds.max - bounds.min).max_element().max(1e-6);
+    let center = (bounds.min + bounds.max) / 2.0;
+    Pose {
+        translation: head.translation
+            + head.rotation * (Vec3::new(0.0, 0.0, -distance) - scale * center),
+        rotation: head.rotation,
+        scale,
+    }
+}
+
 /// The orbit's cameras (Q-102).
 pub(crate) const ORBIT: usize = 72;
 
@@ -395,7 +410,10 @@ pub(crate) const P4_MS: f64 = 2.5;
 /// §1.12 P-3's limit, s per 100 MB.
 pub(crate) const P3_S_PER_100MB: f64 = 1.0;
 
-/// Dv-5's τ after `elapsed` seconds of play at speed 1 from τ₀ (§1.6: τ advances by
+/// §1.12 P-6's limit.
+pub(crate) const P6_MS: f64 = 12.4;
+
+/// A play's τ after `elapsed` seconds of play at speed 1 from τ₀ (§1.6: τ advances by
 /// speed · Δt), held at τ₁ once the span is played (Q-438).
 // Q-438
 pub(crate) fn play_tau(tau0: f64, tau1: f64, elapsed: f64) -> f64 {
@@ -482,6 +500,56 @@ pub(crate) fn conclude_dv5(
         limit: P4_MS,
         value: sort_max,
     });
+}
+
+/// The note when Dv-15's P-6 is not judged because a block overflowed (Q-407).
+pub(crate) const P6_OVERFLOW_NOTE: &str = "P-6 not judged: a block's visible count exceeded the tier's C, so the figure is reported only (Q-407)";
+
+/// Records a skinned clip's play under `setup` (§3.4 Dv-15, §3.5 B-10): the largest and
+/// the median f_gpu of its blocks, their sort times beside them, and, where `judged`
+/// (Dv-15), P-6 on the largest, so at every τ; none when a block overflowed.
+// Q-486
+pub(crate) fn conclude_clip(
+    m: &mut Measured,
+    setup: &Json,
+    play: &Play,
+    observed: &Observed,
+    judged: bool,
+) {
+    let gpu_max = play.gpu_ms.iter().copied().fold(0.0, f64::max);
+    let over = play.gpu_ms.iter().filter(|&&g| g > P6_MS).count();
+    let median_of = |v: &[f64]| median(&mut v.to_vec());
+    let count = |n: usize| n as f64;
+    for (measure, value, unit) in [
+        ("frame_gpu_ms_max", gpu_max, "ms"),
+        ("frame_gpu_ms_median", median_of(&play.gpu_ms), "ms"),
+        ("frame_sort_ms_median", median_of(&play.sort_ms), "ms"),
+        ("blocks_over_p6", count(over), "blocks"),
+        ("blocks", count(play.gpu_ms.len()), "blocks"),
+        ("frames", f64::from(play.frames), "frames"),
+        ("play_s", play.play_s, "s"),
+        (
+            "visible_max",
+            f64::from(play.visible.iter().copied().max().unwrap_or(0)),
+            "splats",
+        ),
+        ("overflow_blocks", count(play.overflow_blocks), "blocks"),
+    ] {
+        m.figure(setup, measure, value, unit);
+    }
+    observe(m, setup, observed);
+    if judged && play.overflow_blocks > 0 {
+        m.notes.push(P6_OVERFLOW_NOTE);
+    } else if judged {
+        m.budgets.push(Budget {
+            id: "P-6",
+            setup: setup.clone(),
+            measure: "frame_gpu_ms_max",
+            rule: Rule::AtMost,
+            limit: P6_MS,
+            value: gpu_max,
+        });
+    }
 }
 
 /// The observed refresh rate, swapchain size and each runtime counter's median (Q-433).
@@ -1001,6 +1069,54 @@ mod tests {
             Some(("frame_sort_ms_max", 2.5, 3.9, false))
         );
         assert!(budget(&m, "P-3").is_some_and(|b| b.3));
+    }
+
+    /// §1.12 P-6 (Q-486): a clip whose content box is 0.5 × 2 × 1 with its center at
+    /// (1, 1, 0) is fitted by 1/2; ahead of a head at (0, 1.6, 0) turned 90° to its left
+    /// (−z forward becomes −x), its center is 2 m along −x and its top half a metre up.
+    #[test]
+    fn ahead_fits_the_longest_side_to_a_metre_and_holds_the_center_at_the_distance() {
+        let bounds = Aabb {
+            min: Vec3::new(0.75, 0.0, -0.5),
+            max: Vec3::new(1.25, 2.0, 0.5),
+        };
+        let head = Pose {
+            translation: Vec3::new(0.0, 1.6, 0.0),
+            rotation: Quat::from_rotation_y(std::f32::consts::FRAC_PI_2),
+            scale: 1.0,
+        };
+        let p = ahead(head, &bounds, 2.0);
+        let at = |x: Vec3| p.translation + p.rotation * (p.scale * x);
+        assert_eq!(p.scale, 0.5);
+        let near = |a: Vec3, b: Vec3| assert!((a - b).length() < 1e-5, "{a} {b}");
+        near(at(Vec3::new(1.0, 1.0, 0.0)), Vec3::new(-2.0, 1.6, 0.0));
+        near(at(Vec3::new(1.0, 2.0, 0.0)), Vec3::new(-2.0, 2.1, 0.0));
+    }
+
+    /// §3.4 Dv-15, §1.12 P-6: "at every τ", so one block of 12.6 ms among 9 ms ones misses
+    /// it; B-10 reports the same figures and judges nothing.
+    #[test]
+    fn conclude_clip_judges_p6_on_the_slowest_block_of_dv15_only() {
+        let setup = Json::obj([("tier", Json::str("quest-balanced"))]);
+        let p = play(&[9.0, 9.1, 12.6, 9.0, 9.2], &[1.0; 5], 0);
+        let mut m = Measured::default();
+        conclude_clip(&mut m, &setup, &p, &Observed::default(), true);
+        assert_eq!(
+            budget(&m, "P-6"),
+            Some(("frame_gpu_ms_max", 12.4, 12.6, false))
+        );
+        assert_eq!(figure(&m, &setup, "frame_gpu_ms_median"), Some(9.1));
+        assert_eq!(figure(&m, &setup, "blocks_over_p6"), Some(1.0));
+        let mut m = Measured::default();
+        conclude_clip(&mut m, &setup, &p, &Observed::default(), false);
+        assert!(m.budgets.is_empty());
+        assert_eq!(figure(&m, &setup, "frame_gpu_ms_max"), Some(12.6));
+        // Q-407: an overflowing block leaves the figure reported, not judged.
+        let mut m = Measured::default();
+        let p = play(&[9.0], &[1.0], 1);
+        conclude_clip(&mut m, &setup, &p, &Observed::default(), true);
+        assert!(m.budgets.is_empty());
+        assert_eq!(m.notes, [P6_OVERFLOW_NOTE]);
     }
 
     /// §1.6 at speed 1: τ advances by the elapsed time from τ₀ and stays at τ₁ once the

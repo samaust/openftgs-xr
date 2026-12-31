@@ -90,6 +90,7 @@ fn two_corner_model() -> Model {
         producer: "ftgsxr-testkit".to_owned(),
         identity: [0; 32],
         kind: ModelKind::ExchangeFile,
+        skin: None,
     }
 }
 

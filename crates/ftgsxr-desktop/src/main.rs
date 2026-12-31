@@ -6,6 +6,7 @@
 
 #![warn(missing_docs)]
 
+mod import;
 mod linux;
 mod play;
 
@@ -14,8 +15,8 @@ use std::process::ExitCode;
 
 use clap::{Arg, ArgAction, ArgMatches, Command, value_parser};
 use ftgsxr_app::{
-    HeadlessError, QualityTier, cmd_bench, cmd_export, cmd_import, cmd_info, cmd_render,
-    cmd_validate, exit_code,
+    HeadlessError, QualityTier, cmd_bench, cmd_export, cmd_info, cmd_render, cmd_validate,
+    exit_code,
 };
 
 /// The player's version, which `info` reports (§1.7).
@@ -31,9 +32,9 @@ pub(crate) const TIERS: [&str; 5] = [
 ];
 
 /// The benchmarks the desktop runs (§3.5, Q-103).
-// Q-435: B-2, B-7 and B-8 so that `cmd_bench` names their `dv` test.
-const BENCHMARKS: [&str; 9] = [
-    "B-1", "B-2", "B-3", "B-4", "B-5", "B-6", "B-7", "B-8", "B-9",
+// Q-435, Q-486: B-2, B-7, B-8 and B-10 so that `cmd_bench` names their `dv` test.
+const BENCHMARKS: [&str; 10] = [
+    "B-1", "B-2", "B-3", "B-4", "B-5", "B-6", "B-7", "B-8", "B-9", "B-10",
 ];
 
 /// The exit code of a run whose budgets regressed against the baseline (Q-67).
@@ -58,7 +59,7 @@ pub(crate) fn command() -> Command {
                 .about("Answer a ftgs-render-request headless and write a ftgs-renders file")
                 .arg(path(
                     "MODEL",
-                    "A ftgs-if file, a checkpoint directory or a PLY snapshot",
+                    "A ftgs-if file, a checkpoint directory, a PLY snapshot or a skinned clip",
                 ))
                 .arg(path("REQUEST", "The ftgs-render-request JSON file"))
                 .arg(path("OUT", "The ftgs-renders file to write"))
@@ -89,15 +90,10 @@ pub(crate) fn command() -> Command {
                         .required(true)
                         .num_args(1..)
                         .value_parser(value_parser!(PathBuf))
-                        .help("A ftgs-if file, a checkpoint directory or a PLY snapshot"),
+                        .help("A ftgs-if file, a checkpoint directory, a PLY snapshot or a skinned clip"),
                 ),
         )
-        .subcommand(
-            Command::new("import")
-                .about("Validate a model and write it as a ftgs-if file")
-                .arg(path("IF", "The model to import"))
-                .arg(path("OUT", "The ftgs-if file to write")),
-        )
+        .subcommand(import::command())
         .subcommand(
             Command::new("export")
                 .about("Validate a model and write it as a ftgs-if file")
@@ -178,6 +174,8 @@ fn run(matches: &ArgMatches) -> Result<bool, HeadlessError> {
                     "ftgs-checkpoint"
                 } else if kind.starts_with("Ply") {
                     "ply"
+                } else if kind.starts_with("Clip") {
+                    "ftgsxr-clip"
                 } else {
                     "ftgs-if"
                 };
@@ -198,7 +196,7 @@ fn run(matches: &ArgMatches) -> Result<bool, HeadlessError> {
                 );
             }
         }
-        Some(("import", m)) => cmd_import(path_arg(m, "IF"), path_arg(m, "OUT"))?,
+        Some(("import", m)) => import::run(m)?,
         Some(("export", m)) => cmd_export(path_arg(m, "MODEL"), path_arg(m, "OUT"))?,
         Some(("bench", m)) => {
             // Q-67, Q-103: the file at --out or on standard output; failed budgets and

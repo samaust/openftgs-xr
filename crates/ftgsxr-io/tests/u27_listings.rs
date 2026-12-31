@@ -124,6 +124,22 @@ fn u27_index_manifest_refusals() {
     assert_eq!(code(&other), "E-SCENE-FORMAT");
 }
 
+/// §1.11: the index's `ftgsxr-clip` is a clip. Q-477: a listing that gives only names can't
+/// say so.
+#[test]
+fn u27_a_clip_is_named_by_the_index_alone() {
+    let body = index_with("", "")
+        .replace(r#""path": "m.ply""#, r#""path": "m.safetensors""#)
+        .replace(r#""kind": "ply""#, r#""kind": "ftgsxr-clip""#);
+    let at = "http://localhost:8000/listing/models/m.safetensors";
+    assert_eq!(
+        parse_index_manifest(&body, &base()).unwrap(),
+        [entry("m", at, EntryKind::Clip, Some(5))]
+    );
+    let html = parse_html_listing(r#"<a href="m.safetensors">m</a>"#, &base()).unwrap();
+    assert_eq!(html, [entry("m", at, EntryKind::Exchange, None)]);
+}
+
 #[test]
 fn u27_index_manifest_checkpoint_location_ends_in_slash() {
     // Q-36 (#82): a checkpoint is a directory, so `manifest.json` and `params.safetensors`

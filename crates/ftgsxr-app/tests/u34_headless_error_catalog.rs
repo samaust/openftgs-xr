@@ -37,6 +37,7 @@ const CATALOG: &[&str] = &[
     "E-SCENE-MISSING",
     "E-SETTINGS",
     "E-NUMERIC",
+    "E-IMPORT-FRAMES",
 ];
 
 /// One value of every variant, with the code and exit code §1.15 and §2.1 give it.
@@ -52,6 +53,13 @@ fn every_variant() -> Vec<(HeadlessError, &'static str, i32)> {
         (
             HeadlessError::Input("E-REQ-UNIT: Request time unit ms, model s".into()),
             "E-REQ-UNIT",
+            2,
+        ),
+        (
+            HeadlessError::Input(
+                "E-IMPORT-FRAMES: These frames are not the same Gaussians (f.ply)".into(),
+            ),
+            "E-IMPORT-FRAMES",
             2,
         ),
         (
@@ -117,5 +125,5 @@ fn u34_every_headless_error_variant_is_covered() {
             }
         }
     }
-    assert_eq!(every_variant().len(), 6);
+    assert_eq!(every_variant().len(), 7);
 }

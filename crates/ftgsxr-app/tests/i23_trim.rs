@@ -52,6 +52,7 @@ fn floater_model() -> Model {
         producer: "i23".into(),
         identity: [0; 32],
         kind: ModelKind::ExchangeFile,
+        skin: None,
     }
 }
 

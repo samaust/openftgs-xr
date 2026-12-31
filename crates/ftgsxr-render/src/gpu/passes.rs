@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 
 use bevy::render::render_resource::{BufferDescriptor, BufferUsages};
 use ftgsxr_core::{
-    Camera, DMat3, DMat4, DVec3, Mat3, RenderConventions, SH_BINDINGS, TrimMode, Vec3,
+    Camera, DMat3, DMat4, DVec3, Mat3, RenderConventions, SH_BINDINGS, Skin, TrimMode, Vec3,
+    bones_at,
 };
 
 use super::device::SplatDevice;
@@ -98,6 +99,15 @@ enum Kind {
     Centers,
 }
 
+/// The cull's entry points as pipelines: one pair for models moved by E1 and E2, and one
+/// for skinned clips (E19).
+struct CullPipelines {
+    splats: wgpu::ComputePipeline,
+    centers: wgpu::ComputePipeline,
+    splats_clip: wgpu::ComputePipeline,
+    centers_clip: wgpu::ComputePipeline,
+}
+
 /// The pipelines and layouts of §1.4's passes (§2.1), compiled once per (formats, tier).
 pub struct SplatPasses {
     device: wgpu::Device,
@@ -107,8 +117,7 @@ pub struct SplatPasses {
     frame_layout: wgpu::BindGroupLayout,
     instance_layout: wgpu::BindGroupLayout,
     size_layout: wgpu::BindGroupLayout,
-    cull_splats: wgpu::ComputePipeline,
-    cull_centers: wgpu::ComputePipeline,
+    cull: CullPipelines,
     size: wgpu::ComputePipeline,
     sort: RadixSort,
     draw_layout: wgpu::BindGroupLayout,
@@ -297,20 +306,26 @@ impl SplatPasses {
                 })
             })
         };
-        // Q-437: `cull_splats`, the largest compile, on a thread of its own while this
-        // one makes the others, under that thread's own validation scope (wgpu's scopes
-        // are per thread, Q-436); a thread that cannot start leaves it to this one.
-        let cull_splats_alone = || {
+        // Q-437: `cull_splats` and `cull_splats_clip`, the largest compiles, each on a
+        // thread of its own while this one makes the others, under that thread's own
+        // validation scope (wgpu's scopes are per thread, Q-436); a thread that cannot
+        // start leaves its pipeline to this one.
+        let alone = |entry: &'static str| {
             let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
             let mut side = CompileTimes::default();
-            let made = pipeline(&mut side, "cull_splats", &cull_layout, "cull_splats");
+            let made = pipeline(&mut side, entry, &cull_layout, entry);
             (made, side, bevy::tasks::block_on(scope.pop()))
         };
-        let (side, cull_centers, size, sort, draw, centers, resolves) = std::thread::scope(|s| {
-            let side = std::thread::Builder::new()
-                .name("ftgsxr cull_splats".into())
-                .spawn_scoped(s, cull_splats_alone);
-            let cull_centers = pipeline(&mut times, "cull_centers", &cull_layout, "cull_centers");
+        let (sides, others, size, sort, draw, centers, resolves) = std::thread::scope(|s| {
+            let alone = &alone;
+            let sides = ["cull_splats", "cull_splats_clip"].map(|entry| {
+                let thread = std::thread::Builder::new()
+                    .name(format!("ftgsxr {entry}"))
+                    .spawn_scoped(s, move || alone(entry));
+                (entry, thread)
+            });
+            let others = ["cull_centers", "cull_centers_clip"]
+                .map(|entry| pipeline(&mut times, entry, &cull_layout, entry));
             let size = pipeline(&mut times, "size", &size_pipeline_layout, "size");
             let sort = RadixSort::new(&device, tier.sort_key, &mut times);
             let draw = splat_pipeline(&device, layer_format, depth_format, mode, map, &mut times);
@@ -325,18 +340,29 @@ impl SplatPasses {
             );
             let resolves =
                 resolve_pipelines(&device, RESOLVE_TARGET_FORMAT, depth_format, &mut times);
-            let side = match side {
+            let sides = sides.map(|(entry, thread)| match thread {
                 Ok(h) => h.join().unwrap_or_else(|p| std::panic::resume_unwind(p)),
                 Err(_) => {
-                    let made = pipeline(&mut times, "cull_splats", &cull_layout, "cull_splats");
+                    let made = pipeline(&mut times, entry, &cull_layout, entry);
                     (made, CompileTimes::default(), None)
                 }
-            };
-            (side, cull_centers, size, sort, draw, centers, resolves)
+            });
+            (sides, others, size, sort, draw, centers, resolves)
         });
-        let (cull_splats, side_times, side_error) = side;
-        // The side thread's time after the shader module's, where it started.
-        times.0.splice(1..1, side_times.0);
+        let [
+            (splats, splats_times, splats_error),
+            (splats_clip, clip_times, clip_error),
+        ] = sides;
+        let [cull_centers, centers_clip] = others;
+        let cull = CullPipelines {
+            splats,
+            centers: cull_centers,
+            splats_clip,
+            centers_clip,
+        };
+        // The side threads' times after the shader module's, where they started.
+        let side_times = splats_times.0.into_iter().chain(clip_times.0);
+        times.0.splice(1..1, side_times);
         let (draw_layout, splat, splat_mapped) = draw;
         let (centers, centers_mapped) = centers;
         let mapped = splat_mapped.zip(centers_mapped);
@@ -369,7 +395,10 @@ impl SplatPasses {
             min_filter: wgpu::FilterMode::Nearest,
             ..Default::default()
         });
-        if let Some(e) = bevy::tasks::block_on(scope.pop()).or(side_error) {
+        if let Some(e) = bevy::tasks::block_on(scope.pop())
+            .or(splats_error)
+            .or(clip_error)
+        {
             return Err(RenderError::Shader(e.to_string()));
         }
         Ok(SplatPasses {
@@ -380,8 +409,7 @@ impl SplatPasses {
             frame_layout,
             instance_layout,
             size_layout,
-            cull_splats,
-            cull_centers,
+            cull,
             size,
             sort,
             draw_layout,
@@ -407,9 +435,9 @@ impl SplatPasses {
     ///
     /// Stage 1 on the CPU: each instance's uniform block (its pose, τ_m − τ₀ as float32,
     /// the SH degree, E14's transform, the mode) and its dispatch ranges from the temporal
-    /// index (E3). Stage 2: one cull dispatch per instance and kind, splats before centers,
-    /// so the centers region follows the splats (Q-78). Stage 3: one workgroup clamps
-    /// the counts to C and writes the sort's dispatch arguments. Stage 4: the radix sort
+    /// index (E3), and for a skinned clip its bones at τ_m (E19). Stage 2: one cull dispatch
+    /// per instance and kind, splats before centers, so the centers region follows the
+    /// splats (Q-78). Stage 3: one workgroup clamps the counts to C and writes the sort's dispatch arguments. Stage 4: the radix sort
     /// of the splats' (k̄, slot) pairs, its own compute pass, every dispatch indirect; the
     /// sorted slots end in the first payload buffer (D-33). In per-view mode E4's eye
     /// and E8's depth are the camera's of `cull_views[0]` (`sort_pose` is not read); in
@@ -534,12 +562,22 @@ impl SplatPasses {
             .iter()
             .map(|draw| {
                 let b = &draw.model.buffers;
+                // E19: a clip's bones and weights, and its bones at this instance's τ, in
+                // the places of the time center and the velocity (§2.4).
+                let bones = draw.model.motion().map(|motion| {
+                    let block = bone_block(motion, draw.model.tau0, draw.tau);
+                    self.buffer_with("ftgsxr bones", &block, BufferUsages::STORAGE)
+                });
+                let (second, fourth) = match &bones {
+                    Some(bones) => (&b.skin, bones),
+                    None => (&b.time_center, &b.velocity),
+                };
                 let mut entries = vec![
                     buffer_entry(0, &b.uniform),
                     buffer_entry(1, &b.position),
-                    buffer_entry(2, &b.time_center),
+                    buffer_entry(2, second),
                     buffer_entry(3, &b.duration),
-                    buffer_entry(4, &b.velocity),
+                    buffer_entry(4, fourth),
                     buffer_entry(5, &b.scale),
                     buffer_entry(6, &b.rotation),
                     buffer_entry(7, &b.opacity),
@@ -571,9 +609,12 @@ impl SplatPasses {
                 if x == 0 {
                     continue;
                 }
-                pass.set_pipeline(match kind {
-                    Kind::Splats => &self.cull_splats,
-                    Kind::Centers => &self.cull_centers,
+                let clip = models[i].model.motion().is_some();
+                pass.set_pipeline(match (kind, clip) {
+                    (Kind::Splats, false) => &self.cull.splats,
+                    (Kind::Centers, false) => &self.cull.centers,
+                    (Kind::Splats, true) => &self.cull.splats_clip,
+                    (Kind::Centers, true) => &self.cull.centers_clip,
                 });
                 pass.set_bind_group(0, &model_groups[i], &[]);
                 pass.set_bind_group(1, &frame_group, &[]);
@@ -1250,8 +1291,11 @@ fn draw_constants(draw: &ModelDraw) -> [u8; DRAW_CONSTANTS_BYTES] {
         } => (colormap, pixel_radius),
         RenderMode::Splats | RenderMode::Hidden => (Colormap::Dc, 0.0),
     };
+    // A clip's rows have no time center and no velocity (§1.4 stage 6).
+    let clip = draw.model.motion().is_some();
     let colormap: u32 = match colormap {
         Colormap::Dc => 0,
+        Colormap::TimeCenter | Colormap::Speed if clip => 0,
         Colormap::TimeCenter => 1,
         Colormap::Speed => 2,
         Colormap::Opacity => 3,
@@ -1555,6 +1599,24 @@ fn instance_uniform(
     out
 }
 
+/// A skinned clip's bones at `tau` as `cull.wgsl`'s `Bone`s, 32 bytes each (§1.4 stage 1):
+/// r_b (x, y, z, w), t_b − R(r_b) c_b, which spares the shader the bone centers, and the
+/// size factor of the bone's object (E19).
+fn bone_block(motion: &Skin, tau0: f64, tau: f64) -> Vec<u8> {
+    bones_at(motion, tau0, tau)
+        .iter()
+        .zip(&motion.center)
+        .flat_map(|(bone, center)| {
+            let center = Vec3::from_array(*center).as_dvec3();
+            let offset = bone.position.as_dvec3() - bone.rotation.as_dquat() * center;
+            let [x, y, z] = offset.as_vec3().to_array();
+            let [i, j, k, w] = bone.rotation.to_array();
+            [i, j, k, w, x, y, z, bone.scale]
+        })
+        .flat_map(f32::to_le_bytes)
+        .collect()
+}
+
 /// The far end of E8's `Depth16` range: f = min(`far`, 128 m).
 const KEY16_FAR_M: f32 = 128.0;
 
@@ -1666,7 +1728,13 @@ mod tests {
         )
         .validate(&module)
         .expect("cull.wgsl validates");
-        for entry in ["cull_splats", "cull_centers", "size"] {
+        for entry in [
+            "cull_splats",
+            "cull_splats_clip",
+            "cull_centers",
+            "cull_centers_clip",
+            "size",
+        ] {
             assert!(
                 module.entry_points.iter().any(|e| e.name == *entry),
                 "entry point {entry}"

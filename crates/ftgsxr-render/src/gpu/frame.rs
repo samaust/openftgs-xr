@@ -553,7 +553,7 @@ mod tests {
             QualityTier::quest_low(),
         ] {
             let shared = tier.sort_mode == SortMode::SharedCenter;
-            let est = memory_estimate(1, 0, &tier.layout, shared);
+            let est = memory_estimate(1, 0, &tier.layout, shared, false);
             let per_c = u64::from(est.per_capacity_bytes) - if tier.half_records { 16 } else { 0 };
             let frame = FrameBuffers::new(&dev, &tier, c);
             assert_eq!(frame.capacity(), c);

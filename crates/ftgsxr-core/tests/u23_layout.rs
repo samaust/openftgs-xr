@@ -44,6 +44,7 @@ fn model(n: usize, tau0: f64, tau1: f64) -> Model {
         producer: String::new(),
         identity: [0; 32],
         kind: ModelKind::ExchangeFile,
+        skin: None,
     }
 }
 
@@ -360,12 +361,12 @@ fn u23_memory_estimate_static_bytes_match_table() {
     ] {
         for n in [1u64, 1000, 3_000_001] {
             assert_eq!(
-                memory_estimate(n, l, &float32, false).static_bytes,
+                memory_estimate(n, l, &float32, false, false).static_bytes,
                 n * f32_bytes,
                 "L = {l}"
             );
             assert_eq!(
-                memory_estimate(n, l, &half, true).static_bytes,
+                memory_estimate(n, l, &half, true, false).static_bytes,
                 n * half_bytes,
                 "L = {l}"
             );
@@ -374,11 +375,11 @@ fn u23_memory_estimate_static_bytes_match_table() {
     // §1.12's examples: 1.5 M primitives of degree 2 in `quest-high` take 144 MB static;
     // 3 M of degree 3 in `desktop` take 768 MB.
     assert_eq!(
-        memory_estimate(1_500_000, 2, &half, true).static_bytes,
+        memory_estimate(1_500_000, 2, &half, true, false).static_bytes,
         144_000_000
     );
     assert_eq!(
-        memory_estimate(3_000_000, 3, &float32, false).static_bytes,
+        memory_estimate(3_000_000, 3, &float32, false, false).static_bytes,
         768_000_000
     );
 }
@@ -391,18 +392,24 @@ fn u23_memory_estimate_counts_capped_degree_and_each_flag() {
         half: ALL_HALF,
         sh_cap: Some(2),
     };
-    assert_eq!(memory_estimate(10, 3, &capped, true).static_bytes, 10 * 96);
+    assert_eq!(
+        memory_estimate(10, 3, &capped, true, false).static_bytes,
+        10 * 96
+    );
     let above = GpuLayoutOptions {
         sh_cap: Some(3),
         ..Default::default()
     };
-    assert_eq!(memory_estimate(10, 1, &above, false).static_bytes, 10 * 112);
+    assert_eq!(
+        memory_estimate(10, 1, &above, false, false).static_bytes,
+        10 * 112
+    );
     // float32 degree 0 is 76 bytes; velocity 12 → 6, scale 12 → 6, rotation 16 → 8,
     // opacity 4 → 2, sh 12 → 6.
     let only = |f: fn(&mut HalfFields)| {
         let mut half = HalfFields::default();
         f(&mut half);
-        memory_estimate(1, 0, &GpuLayoutOptions { half, sh_cap: None }, false).static_bytes
+        memory_estimate(1, 0, &GpuLayoutOptions { half, sh_cap: None }, false, false).static_bytes
     };
     assert_eq!(only(|h| h.velocity = true), 70);
     assert_eq!(only(|h| h.scale = true), 70);
@@ -425,8 +432,8 @@ fn u23_memory_estimate_frame_buffers_and_layer() {
             sh_cap: Some(1),
         },
     ] {
-        let per_view = memory_estimate(1, 3, &opts, false);
-        let shared = memory_estimate(1, 3, &opts, true);
+        let per_view = memory_estimate(1, 3, &opts, false, false);
+        let shared = memory_estimate(1, 3, &opts, true, false);
         assert_eq!(per_view.per_capacity_bytes, 48 + 16 + 1);
         assert_eq!(shared.per_capacity_bytes, 64 + 16 + 1);
         assert_eq!(per_view.layer_bytes_per_pixel, 8);
@@ -436,7 +443,7 @@ fn u23_memory_estimate_frame_buffers_and_layer() {
         per_capacity_bytes,
         layer_bytes_per_pixel,
         ..
-    } = memory_estimate(1, 3, &GpuLayoutOptions::default(), false);
+    } = memory_estimate(1, 3, &GpuLayoutOptions::default(), false, false);
     assert_eq!(u64::from(per_capacity_bytes) * 4_000_000, 260_000_000);
     let shared = memory_estimate(
         1,
@@ -446,6 +453,7 @@ fn u23_memory_estimate_frame_buffers_and_layer() {
             sh_cap: None,
         },
         true,
+        false,
     );
     assert_eq!(
         u64::from(shared.per_capacity_bytes) * 1_500_000,
@@ -480,7 +488,7 @@ fn u23_static_bytes_equal_packed_bytes() {
                 + a.rotation.len()
                 + a.opacity.len()
                 + a.sh.len();
-            let estimate = memory_estimate(7, m.sh_degree, &opts, false).static_bytes;
+            let estimate = memory_estimate(7, m.sh_degree, &opts, false, false).static_bytes;
             assert_eq!(estimate, packed as u64, "{half:?} cap {sh_cap:?}");
         }
     }

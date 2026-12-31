@@ -11,8 +11,9 @@ use ::bevy::asset::Asset;
 use ::bevy::log::warn;
 use ::bevy::reflect::TypePath;
 use ftgsxr_core::{
-    Aabb, CoreError, GpuArrays, GpuLayoutOptions, Model, ModelInfo, ModelKind, RenderConventions,
-    TemporalIndex, pack_for_gpu, read_checkpoint, read_exchange, read_ply, reduce_to_budget,
+    Aabb, ClipObject, CoreError, GpuArrays, GpuLayoutOptions, Model, ModelInfo, ModelKind,
+    RenderConventions, Skin, TemporalIndex, pack_for_gpu, read_checkpoint, read_ply,
+    read_safetensors, reduce_to_budget,
 };
 use ftgsxr_io::ModelBytes;
 
@@ -48,11 +49,22 @@ pub struct SplatAsset {
     pub(crate) packed: Arc<Packed>,
 }
 
+impl SplatAsset {
+    /// A skinned clip's objects in the file's order, with the file's names, primitive
+    /// counts (as before any reduction, Q-478) and bone counts; empty for any other model.
+    // Q-479
+    pub fn objects(&self) -> &[ClipObject] {
+        let motion = self.packed.arrays.motion.as_ref();
+        motion.map_or(&[], |skin| &skin.objects)
+    }
+}
+
 /// The CPU part of a load (read, validate, pack), runnable in a task pool;
 /// `ModelBytes::Checkpoint` is read by path (D-51).
 ///
 /// `Owned` bytes are read as `kind_hint` says, or, without a hint, as a PLY snapshot when
-/// they start with the PLY magic `ply` and as an exchange file otherwise; a checkpoint
+/// they start with the PLY magic `ply` and as a safetensors file otherwise, an exchange file
+/// or a skinned clip by its `format`, whichever of the two a hint says; a checkpoint
 /// hint on owned bytes is E-FILE-FORMAT (a checkpoint is a directory, D-51). With
 /// `reduce_to`, the model keeps its `reduce_to` rows of highest importance (§1.2 load
 /// option 4, D-13). `opts` are the tier's load options (§1.2 options 1 and 2); the
@@ -116,7 +128,6 @@ fn read_model(bytes: &ModelBytes, kind_hint: Option<ModelKind>) -> Result<(Model
         ModelBytes::Owned(b) => {
             let model = match kind_hint {
                 Some(ModelKind::Ply) => read_ply(b)?,
-                Some(ModelKind::ExchangeFile) => read_exchange(b)?,
                 Some(ModelKind::Checkpoint { .. }) => {
                     return Err(CoreError::Format(
                         "a checkpoint is a directory and loads by path (D-51), not from bytes"
@@ -124,7 +135,11 @@ fn read_model(bytes: &ModelBytes, kind_hint: Option<ModelKind>) -> Result<(Model
                     ));
                 }
                 None if b.starts_with(b"ply") => read_ply(b)?,
-                None => read_exchange(b)?,
+                // The suffix the hint came from doesn't tell a clip from an exchange file:
+                // the file's `format` does. Q-477
+                Some(ModelKind::ExchangeFile | ModelKind::Clip { .. }) | None => {
+                    read_safetensors(b)?
+                }
             };
             Ok((model, b.len() as u64))
         }
@@ -138,7 +153,8 @@ fn params_bytes(dir: &Path) -> Result<u64, CoreError> {
         .len())
 }
 
-/// The rows `rows` of `model` (file order kept), every other field unchanged.
+/// The rows `rows` of `model` (file order kept), each with its bones and weights in a clip
+/// (Q-478), every other field unchanged.
 fn select_rows(model: &Model, rows: &[u32]) -> Model {
     let k = (usize::from(model.sh_degree) + 1).pow(2) * 3;
     let pick = |i: &u32| *i as usize;
@@ -160,6 +176,11 @@ fn select_rows(model: &Model, rows: &[u32]) -> Model {
         producer: model.producer.clone(),
         identity: model.identity,
         kind: model.kind,
+        skin: model.skin.as_ref().map(|skin| Skin {
+            bones: rows.iter().map(|i| skin.bones[pick(i)]).collect(),
+            weights: rows.iter().map(|i| skin.weights[pick(i)]).collect(),
+            ..skin.clone()
+        }),
     }
 }
 
@@ -188,6 +209,7 @@ mod tests {
             producer: String::new(),
             identity: [7; 32],
             kind: ModelKind::ExchangeFile,
+            skin: None,
         }
     }
 
@@ -200,6 +222,23 @@ mod tests {
         assert_eq!(s.time_center, vec![1.0]);
         assert_eq!(s.sh, (12..24).map(|v| v as f32).collect::<Vec<_>>());
         assert_eq!(s.identity, m.identity);
+    }
+
+    /// Q-478: a clip's rows keep their bones and weights; the bones, the motion and the
+    /// objects stay the file's.
+    #[test]
+    fn select_rows_keeps_a_clips_bones_and_weights() {
+        let clip = ftgsxr_testkit::fixtures_dir().join("clip/two.safetensors");
+        let m = ftgsxr_core::open_model(&clip).unwrap();
+        let s = select_rows(&m, &[7, 350]);
+        let (all, kept) = (m.skin.unwrap(), s.skin.unwrap());
+        assert_eq!(kept.bones, [all.bones[7], all.bones[350]]);
+        assert_eq!(kept.weights, [all.weights[7], all.weights[350]]);
+        assert_eq!(kept.objects, all.objects);
+        assert_eq!(
+            (kept.center, kept.position, kept.rotation, kept.object_scale),
+            (all.center, all.position, all.rotation, all.object_scale)
+        );
     }
 
     #[test]

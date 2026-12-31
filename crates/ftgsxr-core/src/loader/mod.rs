@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! The three readers of §1.2 (the exchange model `ftgs-if`, the checkpoint
-//! `ftgs-checkpoint`, the PLY snapshot), the header-only read of §1.5, validation and the
-//! model identity (D-40, D-41).
+//! The four readers of §1.2 (the exchange model `ftgs-if`, the skinned clip `ftgsxr-clip`,
+//! the checkpoint `ftgs-checkpoint`, the PLY snapshot), the clip writer, the header-only read
+//! of §1.5, validation and the model identity (D-40, D-41, D-60).
 //!
 //! Every reader checks its container and header first, then builds a `Model` and runs
 //! `Model::validate` on it, so the first rule broken is reported in §1.2's order: format,
@@ -11,7 +11,8 @@
 //! beside the decoding (`rayon::join`), so the bytes are read once by each.
 
 mod checkpoint;
-mod container;
+mod clip;
+pub(crate) mod container;
 mod exchange;
 mod ply;
 
@@ -23,6 +24,7 @@ pub(crate) use crate::types::model::PARALLEL_ROWS;
 use crate::types::{CoreError, Model};
 
 pub use checkpoint::read_checkpoint;
+pub use clip::{read_clip, write_clip};
 pub use exchange::{read_exchange, read_info};
 pub use ply::read_ply;
 
@@ -72,7 +74,7 @@ pub fn checkpoint_dir(path: &Path) -> Option<PathBuf> {
 /// Opens a model by its kind (§1.2): a directory holding `manifest.json` is a checkpoint
 /// (`read_checkpoint`), as is the path of a checkpoint's `manifest.json` (`checkpoint_dir`,
 /// Q-260), a file with a `.ply` suffix (any case) a PLY snapshot (`read_ply`), any other
-/// file an exchange model (`read_exchange`). The file is read into memory, not
+/// file a safetensors model (`read_safetensors`). The file is read into memory, not
 /// memory-mapped: `ftgsxr-core` forbids `unsafe` (§2.6) and mapping a file is `unsafe`
 /// (D-50). A directory without `manifest.json` is E-FILE-FORMAT; a file that cannot be
 /// read is E-IO, its message naming the path.
@@ -98,7 +100,19 @@ pub fn open_model(path: &Path) -> Result<Model, CoreError> {
     if is_ply {
         read_ply(&bytes)
     } else {
-        read_exchange(&bytes)
+        read_safetensors(&bytes)
+    }
+}
+
+/// Reads a safetensors model by its `format` (§1.2): `ftgsxr-clip` is a skinned clip
+/// (`read_clip`), anything else an exchange model (`read_exchange`, which refuses another
+/// `format`).
+// Q-477
+pub fn read_safetensors(bytes: &[u8]) -> Result<Model, CoreError> {
+    if clip::is_clip(bytes) {
+        read_clip(bytes)
+    } else {
+        read_exchange(bytes)
     }
 }
 

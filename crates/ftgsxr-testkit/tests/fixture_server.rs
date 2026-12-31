@@ -483,6 +483,16 @@ fn status_for_answers_the_chosen_status_at_its_path() {
     );
 }
 
+// Q-487
+#[test]
+fn a_directory_answers_its_own_index_page() {
+    let server = serve_fixtures();
+    let page = std::fs::read(fixtures_dir().join("clip/index.html")).unwrap();
+    let reply = send(&server, "GET", "/clip/", &[]);
+    assert_eq!((reply.status, reply.body), (200, page));
+    assert_eq!(send(&server, "GET", "/clip", &[]).status, 404);
+}
+
 #[test]
 fn directories_escapes_and_other_methods_are_refused() {
     let server = serve_fixtures();

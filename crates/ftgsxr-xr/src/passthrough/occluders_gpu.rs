@@ -102,6 +102,7 @@ fn three_primitives() -> Model {
         producer: "ftgsxr-testkit".to_owned(),
         identity: [0; 32],
         kind: ModelKind::ExchangeFile,
+        skin: None,
     }
 }
 

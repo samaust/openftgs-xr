@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use safetensors::tensor::{Dtype, Metadata};
 
 use super::container::{self, Container, check_tensor, f32_le, f32s_le, f64_le, values};
-use super::{SAFETENSORS_PREFIX, check_version, normalize_rotations, sha256};
+use super::{SAFETENSORS_PREFIX, check_version, clip, normalize_rotations, sha256};
 use crate::types::{CoreError, Model, ModelInfo, ModelKind, RenderConventions, TimeSpan};
 
 /// The `format` of an exchange model.
@@ -26,7 +26,10 @@ struct Header {
 }
 
 /// The metadata entry `key`, or E-FILE-KEYS.
-fn required<'a>(meta: &'a HashMap<String, String>, key: &str) -> Result<&'a str, CoreError> {
+pub(super) fn required<'a>(
+    meta: &'a HashMap<String, String>,
+    key: &str,
+) -> Result<&'a str, CoreError> {
     meta.get(key)
         .map(String::as_str)
         .ok_or_else(|| CoreError::Keys(key.to_owned()))
@@ -135,14 +138,16 @@ fn check_header(header: &Metadata) -> Result<Header, CoreError> {
     })
 }
 
-/// The header-only information of an exchange model (§1.5), from the JSON header alone:
+/// The header-only information of an exchange model or a skinned clip (§1.5), whichever the
+/// header's `format` says, from the JSON header alone:
 /// `header` is the bytes that follow the 8-byte prefix (`header_len` of them), `file_bytes`
 /// the whole file's size. Every rule of §1.2 a header can show is checked, in
 /// `read_exchange`'s order: the container (the header's offsets must cover the file's
 /// `file_bytes` exactly), format, version, the metadata keys and numbers, the tensors'
-/// presence, dtypes and shapes, and the `render_conventions` block. The values themselves
-/// are not seen, so a file that passes may still be refused by `read_exchange`. Only an
-/// exchange model has this read (Q-33).
+/// presence, dtypes and shapes, and the `render_conventions` block; for a clip, also its
+/// bounds and its objects' counts. The values themselves are not seen, so a file that passes
+/// may still be refused by `read_exchange` or `read_clip`. Only these two kinds have this
+/// read (Q-33).
 // Q-33
 pub fn read_info(header: &[u8], file_bytes: u64) -> Result<ModelInfo, CoreError> {
     let parsed = container::parse_header(header)?;
@@ -151,6 +156,9 @@ pub fn read_info(header: &[u8], file_bytes: u64) -> Result<ModelInfo, CoreError>
         return Err(CoreError::Format(format!(
             "a file of {file_bytes} bytes where the header gives {total}"
         )));
+    }
+    if clip::says_clip(&parsed) {
+        return clip::check_header(&parsed)?.info(file_bytes);
     }
     let h = check_header(&parsed)?;
     Ok(ModelInfo {
@@ -202,6 +210,7 @@ fn decode(bytes: &[u8]) -> Result<Model, CoreError> {
         producer: h.producer,
         identity: [0; 32],
         kind: ModelKind::ExchangeFile,
+        skin: None,
     };
     debug_assert_eq!(model.len(), h.n);
     finish(&mut model, h.conventions)?;

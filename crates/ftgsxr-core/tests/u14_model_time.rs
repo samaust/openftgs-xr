@@ -41,6 +41,7 @@ fn model(time: TimeSpan, centers: &[f64], kind: ModelKind) -> Model {
         producer: String::new(),
         identity: [0; 32],
         kind,
+        skin: None,
     }
 }
 
@@ -298,4 +299,22 @@ proptest::proptest! {
         proptest::prop_assert_eq!(flag, !(tau0..=tau1).contains(&free));
         proptest::prop_assert!((mt.length_s() - (offset + width / r)).abs() <= 1e-9);
     }
+}
+
+/// Added (§1.6, D-32): a skinned clip steps by its own frame, 1/`frame_rate`, whatever its
+/// rows' time centers and the 1/480 s bound say.
+#[test]
+fn u14_frame_step_of_a_skinned_clip_is_its_frame() {
+    let time = span(5.0, 5.0 + 79.0 / 24.0, "s");
+    let mt = ModelTime::from_span(&time);
+    let step = |frame_rate: f64, centers: &[f64]| {
+        let kind = ModelKind::Clip {
+            frame_rate,
+            frames: 80,
+        };
+        mt.frame_step_s(&model(time.clone(), centers, kind))
+    };
+    assert_abs_diff_eq!(step(24.0, &[5.0; 3]), 1.0 / 24.0, epsilon = TOL);
+    assert_abs_diff_eq!(step(24.0, &[5.0, 5.5, 6.0]), 1.0 / 24.0, epsilon = TOL);
+    assert_abs_diff_eq!(step(960.0, &[5.0; 3]), 1.0 / 960.0, epsilon = TOL);
 }

@@ -72,6 +72,28 @@ _Avoid_: max degree, sh order, number of bands
 The highest band that contributes to color at iteration it, rising from 0 by one band every 1,000 iterations up to L. openftgs E13
 _Avoid_: current degree, SH warm-up, degree schedule
 
+### Skinned clips
+
+**Skinned clip**:
+A model whose primitives are stored once, at rest, and moved by bones, holding one or several objects over a fixed number of frames. §1.2, E19, D-59
+_Avoid_: animation, sequence, skinned mesh, `ftgsxr-clip` (the file format's name)
+
+**Object**:
+One separately animated part of a skinned clip, with its own primitives, bones and size factor, in the coordinate system all the clip's objects share; it is not placed or timed on its own. §1.2, D-64
+_Avoid_: instance (a whole model placed in the scene), asset, character, group
+
+**Bone**:
+A rigid motion over the clip's frames that some of an object's primitives follow, given by a center and, at each frame, a position and a rotation from rest. §1.2, E19
+_Avoid_: joint, cluster, node; it has no parent and forms no skeleton
+
+**Rest values**:
+The position, rotation and scale a skinned clip stores for a primitive, before its bones move it. §1.2, E19
+_Avoid_: bind pose, canonical pose, first frame (the importer takes the middle one)
+
+**Size factor**:
+The number that scales one object's positions and primitives at one frame, about the model's origin. §1.2, E19, D-65
+_Avoid_: scale (a primitive's radii, or the pose's), object scale
+
 ### Time
 
 **Raw timestamp τ**:
@@ -602,7 +624,7 @@ _Avoid_: fit bounds
 
 **Trim**:
 A model instance's region in model space, off, a box or a sphere, outside which its primitives are not drawn; a primitive is kept while its moved center lies inside. E17, D-56
-_Avoid_: crop, clip (reserved for the near and far culls), cull region, mask
+_Avoid_: crop, clip (reserved for the near and far culls and for a skinned clip), cull region, mask
 
 **Trim handle**:
 A point on the selected instance's trim that a mouse drag or a hand's ray drags to change the trim in the viewport: a box's face, or a sphere's center or one of its six radius points. E18, D-57

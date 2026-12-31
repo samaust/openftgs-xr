@@ -29,6 +29,7 @@ fn valid() -> Model {
         producer: "openftgs 0.1.0".into(),
         identity: [0; 32],
         kind: ModelKind::ExchangeFile,
+        skin: None,
     }
 }
 

@@ -10,7 +10,7 @@ use bevy::app::{App, Plugin, Update};
 use bevy::ecs::prelude::*;
 use bevy::log::warn;
 use bevy::time::Time;
-use ftgsxr_core::{Clock, LoopMode, PlayState};
+use ftgsxr_core::{Clock, LoopMode, ModelKind, PlayState};
 use ftgsxr_render::SplatTime;
 
 use crate::intent::{Intent, PlaybackCommand, UiCommand};
@@ -261,7 +261,12 @@ fn advance(
     playback.clock.advance(time.delta_secs_f64());
     let t = playback.clock.time();
     for (e, m, current) in &mut models {
-        let (tau, extrapolating) = m.time.tau_at(t);
+        let (mut tau, mut extrapolating) = m.time.tau_at(t);
+        if matches!(m.info.kind, ModelKind::Clip { .. }) {
+            // E19 clamps, so "extrapolate" acts as "hold" for a clip.
+            tau = tau.clamp(m.time.span.tau0, m.time.span.tau1);
+            extrapolating = false;
+        }
         let new = SplatTime { tau, extrapolating };
         match current {
             Some(mut s) => {

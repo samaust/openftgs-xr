@@ -3,15 +3,17 @@
 //! Packing a model for the GPU (§2.1 `ftgsxr_core::layout`): §1.2's load options 1–3 and
 //! 5 applied to the arrays the GPU holds, the static memory estimate of §1.12 that load
 //! option 4 compares with the tier's budget, and the opt-in reduction to that budget
-//! (D-12, D-13), and E17's trimmed boxes over the packed arrays (D-56).
+//! (D-12, D-13), and E17's trimmed boxes over the packed arrays (D-56). A skinned clip's
+//! bones and weights take the place of its rows' time centers, durations and velocities.
 
 use half::f16;
 use rayon::prelude::*;
 
 use glam::{DVec3, Vec3};
 
+use crate::skin::{BoxRow, clip_boxes};
 use crate::types::model::{PARALLEL_ROWS, moved_position_f64, percentile_box, visible_interval};
-use crate::types::{Aabb, Model, Trim, TrimMode};
+use crate::types::{Aabb, Model, Skin, Trim, TrimMode};
 
 /// Which fields are stored on the GPU as IEEE half floats (§1.2 load option 2, D-12).
 /// Position, the rebased time center and the duration are always float32.
@@ -57,7 +59,10 @@ pub struct GpuLayoutOptions {
 /// Each byte array is exactly the size of its values, so a half array with an odd number
 /// of values ends mid-word; padding it to whole `u32` words for the buffer is the
 /// uploader's (`memory_estimate` counts the values, §1.12).
-// Q-22
+///
+/// A skinned clip's rows have no time (§1.2): `time_center`, `duration` and `velocity` are
+/// empty, and `skin` and `motion` are there instead (E19).
+// Q-22, Q-478
 #[derive(Clone, Debug, PartialEq)]
 pub struct GpuArrays {
     /// The number of rows, `order.len()`.
@@ -89,6 +94,15 @@ pub struct GpuArrays {
     pub opacity: Vec<u8>,
     /// \[n, (L′+1)², 3\] SH coefficients.
     pub sh: Vec<u8>,
+    /// \[n, 3\] a clip's bones and weights: two words of two bone indices each, over all
+    /// objects, the first in bits 0–15, then the four weights times 255, the first in bits
+    /// 0–7. `None` for any other model.
+    pub skin: Option<Vec<u32>>,
+    /// A clip's bones and motion, which stay on the CPU, for E19 and `trimmed_bounds`: the
+    /// model's `skin` with `bones` and `weights` empty, since `skin` above holds them in the
+    /// packed order. `objects` keeps the file's names and counts, whatever rows `order` names.
+    // Q-478
+    pub motion: Option<Skin>,
 }
 
 /// Packs `model` for the GPU: row k of every array is file row `order[k]` (new row →
@@ -109,6 +123,9 @@ pub fn pack_for_gpu(model: &Model, order: &[u32], opts: &GpuLayoutOptions) -> Gp
     let keep = sh_values(degree);
     let tau0 = model.time.tau0;
     let half = opts.half;
+    let clip = model.skin.as_ref();
+    // E1 and E2 don't move or fade a clip's rows, so what they read isn't packed (§1.12).
+    let timed: &[u32] = if clip.is_some() { &[] } else { order };
     GpuArrays {
         n,
         sh_degree: degree,
@@ -117,20 +134,49 @@ pub fn pack_for_gpu(model: &Model, order: &[u32], opts: &GpuLayoutOptions) -> Gp
         single: model.is_single_timestamp(),
         half,
         position: gather_f32(model.position.as_flattened(), 3, order),
-        time_center: order
+        time_center: timed
             .par_iter()
             .map(|&i| (model.time_center[i as usize] - tau0) as f32)
             .collect(),
-        duration: order
+        duration: timed
             .par_iter()
             .map(|&i| model.duration[i as usize] as f32)
             .collect(),
-        velocity: gather_bytes(model.velocity.as_flattened(), 3, 3, order, half.velocity),
+        velocity: gather_bytes(model.velocity.as_flattened(), 3, 3, timed, half.velocity),
         scale: gather_bytes(model.scale.as_flattened(), 3, 3, order, half.scale),
         rotation: gather_bytes(model.rotation.as_flattened(), 4, 4, order, half.rotation),
         opacity: gather_bytes(&model.opacity, 1, 1, order, half.opacity),
         sh: gather_bytes(&model.sh, width, keep, order, half.sh),
+        skin: clip.map(|skin| {
+            order
+                .par_iter()
+                .flat_map_iter(|&i| pack_skin(skin.bones[i as usize], skin.weights[i as usize]))
+                .collect()
+        }),
+        motion: clip.map(|skin| Skin {
+            bones: Vec::new(),
+            weights: Vec::new(),
+            objects: skin.objects.clone(),
+            center: skin.center.clone(),
+            position: skin.position.clone(),
+            rotation: skin.rotation.clone(),
+            object_scale: skin.object_scale.clone(),
+            ..*skin
+        }),
     }
+}
+
+/// One row's words of `GpuArrays::skin`.
+fn pack_skin(bones: [u16; 4], weights: [u8; 4]) -> [u32; 3] {
+    let [a, b, c, d] = bones.map(u32::from);
+    [a | b << 16, c | d << 16, u32::from_le_bytes(weights)]
+}
+
+/// Row `k`'s bones and weights from `GpuArrays::skin`.
+fn unpack_skin(skin: &[u32], k: usize) -> ([u16; 4], [u8; 4]) {
+    let (a, b) = (skin[3 * k], skin[3 * k + 1]);
+    let bones = [a, a >> 16, b, b >> 16].map(|x| (x & 0xffff) as u16);
+    (bones, skin[3 * k + 2].to_le_bytes())
 }
 
 /// The GPU memory a model and its frame buffers take (§1.12 Memory, D-13).
@@ -152,7 +198,10 @@ pub struct MemoryEstimate {
 /// float32; velocity 12, scale 12, rotation 16, opacity 4 and SH 12 (L′+1)² in float32, half
 /// of each for a field `opts.half` names, at the capped degree L′ = min(L, `opts.sh_cap`)
 /// (load option 1 comes before the memory check): 64 + 12 (L+1)² in float32 and
-/// 42 + 6 (L+1)² in half precision.
+/// 42 + 6 (L+1)² in half precision. A `clip`'s rows hold 12 bytes of bones and weights in
+/// place of the time center, the duration and the velocity: 68 bytes in float32 and 46 in
+/// half precision, at its degree 0. Its motion stays on the CPU, and the interpolated bones,
+/// a few kilobytes per instance, are not counted.
 ///
 /// Per unit of capacity, one set of frame buffers: the records, 48 bytes per view or 64
 /// bytes when `shared_sort` (shared-center mode, §1.4); the sort keys and payloads, 16
@@ -167,8 +216,14 @@ pub fn memory_estimate(
     sh_degree: u8,
     opts: &GpuLayoutOptions,
     shared_sort: bool,
+    clip: bool,
 ) -> MemoryEstimate {
-    let per_primitive: u64 = field_bytes_per_primitive(sh_degree, opts).iter().sum();
+    let fields = field_bytes_per_primitive(sh_degree, opts);
+    let mut per_primitive: u64 = fields.iter().sum();
+    if clip {
+        let [_, time_center, duration, velocity, ..] = fields;
+        per_primitive = per_primitive - (time_center + duration + velocity) + SKIN_BYTES;
+    }
     let record = if shared_sort {
         SHARED_RECORD_BYTES
     } else {
@@ -190,7 +245,8 @@ pub const SH_BINDINGS: u32 = 8;
 /// device (Q-377, Q-369): the SH buffer in `SH_BINDINGS` SH ranges of W words each, W =
 /// ⌊`binding_limit` ÷ 64⌋ · 16 (whole 64-byte offsets); every buffer in `max_buffer`
 /// bytes; every other field's buffer in one `binding_limit`-byte binding. The bytes per
-/// primitive are §1.12's, at the capped degree L′ = min(L, `opts.sh_cap`).
+/// primitive are §1.12's, at the capped degree L′ = min(L, `opts.sh_cap`). A skinned clip has
+/// the same cap: its bones and weights take a position's 12 bytes, in one binding.
 // Q-377
 pub fn binding_row_cap(
     sh_degree: u8,
@@ -215,6 +271,9 @@ pub fn binding_row_cap(
         .min()
         .unwrap_or(0)
 }
+
+/// §1.12's bytes of a clip's bones and weights per primitive (`GpuArrays::skin`).
+const SKIN_BYTES: u64 = 12;
 
 /// The SH array's index in `field_bytes_per_primitive`'s order.
 const SH_FIELD: usize = 7;
@@ -340,11 +399,26 @@ fn gather_bytes(values: &[f32], width: usize, keep: usize, order: &[u32], half: 
 /// largest scale; B_c is E10's percentile box of their positions at the kept intervals'
 /// midpoints, or B_m when its longest side is 0. The caller turns `None` into the shape's
 /// own box (E17, `Trim::shape_bounds`).
+///
+/// A skinned clip's boxes take, in place of the kept intervals, the positions of its counted
+/// rows at up to 64 evenly spaced frames that lie inside the trim (E19).
 pub fn trimmed_bounds(arrays: &GpuArrays, alpha_skip: f32, trim: &Trim) -> Option<(Aabb, Aabb)> {
     if trim.mode == TrimMode::Off {
         return None;
     }
     let n = arrays.n as usize;
+    if let (Some(skin), Some(motion)) = (&arrays.skin, &arrays.motion) {
+        return clip_boxes(motion, alpha_skip, trim, n, |k| {
+            let (bones, weights) = unpack_skin(skin, k);
+            BoxRow {
+                position: read_position(arrays, k),
+                scale: largest_scale(arrays, k),
+                opacity: read_value(&arrays.opacity, arrays.half.opacity, k),
+                bones,
+                weights,
+            }
+        });
+    }
     let span = arrays.tau1 - arrays.tau0; // Q-97: the rebased τ₁
     let counted: Vec<(usize, f64, f64)> = (0..n)
         .filter_map(|k| {
@@ -370,9 +444,7 @@ pub fn trimmed_bounds(arrays: &GpuArrays, alpha_skip: f32, trim: &Trim) -> Optio
         let (a, b) = kept_interval(trim, p, v, tc, a, b)?;
         let at = |tau: f64| moved_position_f64(p, v, tc, tau);
         let (pa, pb) = (at(a), at(b));
-        let margin = Vec3::splat(
-            3.0 * Vec3::from_array(read3(&arrays.scale, arrays.half.scale, k)).max_element(),
-        );
+        let margin = Vec3::splat(3.0 * largest_scale(arrays, k));
         Some((pa.min(pb) - margin, pa.max(pb) + margin, at(0.5 * (a + b))))
     };
     let kept: Vec<(Vec3, Vec3, Vec3)> = if rows.len() >= PARALLEL_ROWS {
@@ -397,13 +469,22 @@ pub fn trimmed_bounds(arrays: &GpuArrays, alpha_skip: f32, trim: &Trim) -> Optio
 
 /// Row `k`'s position, velocity and rebased time center, as E1 takes them.
 fn row_motion(arrays: &GpuArrays, k: usize) -> ([f32; 3], [f32; 3], f64) {
-    let p = [
-        arrays.position[3 * k],
-        arrays.position[3 * k + 1],
-        arrays.position[3 * k + 2],
-    ];
     let v = read3(&arrays.velocity, arrays.half.velocity, k);
-    (p, v, f64::from(arrays.time_center[k]))
+    (
+        read_position(arrays, k).to_array(),
+        v,
+        f64::from(arrays.time_center[k]),
+    )
+}
+
+/// Row `k`'s stored position.
+fn read_position(arrays: &GpuArrays, k: usize) -> Vec3 {
+    Vec3::from_slice(&arrays.position[3 * k..3 * k + 3])
+}
+
+/// Row `k`'s largest scale, at its stored precision.
+fn largest_scale(arrays: &GpuArrays, k: usize) -> f32 {
+    Vec3::from_array(read3(&arrays.scale, arrays.half.scale, k)).max_element()
 }
 
 /// The part of \[a, b\] where p + v (τ − tc) lies inside `trim` (box or sphere), in f64;

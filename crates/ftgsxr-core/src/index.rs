@@ -51,6 +51,7 @@ impl TemporalIndex {
     /// |τ − time_center| < 2⁻¹²·duration, a band that nothing ties to w_max. A row below α_skip passes the cull at
     /// no τ and is transient. With a single timestamp σt ≡ 1 (D-9), so no row's activity
     /// depends on τ: every row is persistent and the permutation is the identity.
+    /// The same holds for a skinned clip, whose every row is visited at every τ (E19).
     ///
     /// # Panics
     ///
@@ -60,7 +61,8 @@ impl TemporalIndex {
     // Q-29: unwidened w for persistence, file order within ties, w_max = 0 with no window.
     pub fn build(model: &Model) -> (TemporalIndex, Vec<u32>) {
         let n = u32::try_from(model.len()).expect("a temporal index holds at most u32::MAX rows");
-        if model.time.is_single() {
+        // E19: every row of a skinned clip is visited at every τ, as with a single timestamp.
+        if model.time.is_single() || model.skin.is_some() {
             let index = TemporalIndex {
                 persistent: n,
                 centers: Vec::new(),

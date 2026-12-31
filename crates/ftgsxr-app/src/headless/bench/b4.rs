@@ -60,6 +60,7 @@ pub(super) fn every_row_index(n: usize) -> TemporalIndex {
         producer: String::new(),
         identity: [0; 32],
         kind: ModelKind::ExchangeFile,
+        skin: None,
     };
     TemporalIndex::build(&model).0
 }
