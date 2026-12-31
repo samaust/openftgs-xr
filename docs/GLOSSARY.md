@@ -624,7 +624,7 @@ _Avoid_: fit bounds
 
 **Trim**:
 A model instance's region in model space, off, a box or a sphere, outside which its primitives are not drawn; a primitive is kept while its moved center lies inside. E17, D-56
-_Avoid_: crop, clip (reserved for the near and far culls), cull region, mask
+_Avoid_: crop, clip (reserved for the near and far culls and for a skinned clip), cull region, mask
 
 **Trim handle**:
 A point on the selected instance's trim that a mouse drag or a hand's ray drags to change the trim in the viewport: a box's face, or a sphere's center or one of its six radius points. E18, D-57
