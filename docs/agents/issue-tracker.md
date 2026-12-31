@@ -4,7 +4,7 @@ Issues and PRDs for this repo live as GitHub issues. Use the `gh` CLI for all op
 
 ## Repo constraints
 
-- `gh` may target this repository and github.com/samaust/openftgs, the openftgs tracker, and no other. On the openftgs tracker, create or change issues only when the owner asks (CLAUDE.md, "Issues").
+- `gh` may target this repository, github.com/samaust/openftgs-plus, the openftgs-plus tracker, and github.com/samaust/openftgs, whose issues earlier records cite, and no other. On those two trackers, create or change issues only when the owner asks (CLAUDE.md, "Issues").
 - Never delete or transfer issues (`gh issue delete` / `transfer` are denied in settings).
 - `gh gist` is denied. Context pointers and any other shared text go in issue comments, never in gists.
 - Links posted in issues are subject to the guidelines rules in CLAUDE.md.
