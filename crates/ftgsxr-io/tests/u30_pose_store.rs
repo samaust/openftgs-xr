@@ -305,8 +305,8 @@ fn u30_a_pose_store_that_cannot_be_set_aside_is_io() {
     mode(0o555).expect("make the directory read-only");
     let result = PoseStore::load(&path);
     mode(0o755).expect("restore the directory");
-    if names(&dir).len() == 2 {
-        // Privileges that ignore the mode (root) let the rename succeed.
+    if !path.exists() {
+        // Privileges that ignore the mode (root) let the rename succeed (#875).
         eprintln!("skipped: the read-only directory did not stop the rename (running as root?)");
         return;
     }
