@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """The renders the skinned clip is judged against (R-23, R-24; §2.7, §3.2, E19).
 
-openftgs doesn't know clips, so the clip's Gaussians are posed here, by make_clip.py's E19, and
+openftgs doesn't know clips, so the clip's primitives are posed here, by make_clip.py's E19, and
 given to it as an ordinary `ftgs-if` model. One model holds every time the request asks for: the
-posed Gaussians of each time are a copy of their own, centered on that time and so short-lived
+posed primitives of each time are a copy of their own, centered on that time and so short-lived
 that no other time shows them (E2, E3).
 
 Writes under tests/fixtures/probes/, against clip/two.safetensors (make_clip.py runs first):
@@ -47,7 +47,7 @@ def read_clip() -> Clip:
 
 
 def posed_rows(clip: Clip, times: list[float], sh_degree: int) -> dict[str, np.ndarray]:
-    """The clip's Gaussians at each time, as `ftgs-if` rows that show at that time alone."""
+    """The clip's primitives at each time, as `ftgs-if` rows that show at that time alone."""
     n, count = len(clip.position), len(times)
     posed = [clip.posed(tau) for tau in times]
     sh = np.zeros((n, (sh_degree + 1) ** 2, 3), np.float32)

@@ -25,9 +25,9 @@ fn committed_probes() -> Vec<String> {
 
 #[test]
 fn every_committed_probe_is_listed() {
-    // README Layout: P1 … P10, five R2 probes, R19, R10's degree-2 probe and the two merged
-    // models.
-    assert_eq!(committed_probes().len(), 19, "{:?}", committed_probes());
+    // README Layout: P1 … P10, five R2 probes, R19, R10's degree-2 probe, the two merged
+    // models and the two of a skinned clip (R-23, R-24).
+    assert_eq!(committed_probes().len(), 21, "{:?}", committed_probes());
 }
 
 #[test]

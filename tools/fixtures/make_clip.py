@@ -13,7 +13,7 @@ Writes, under tests/fixtures/clip/:
 "walker" is a column of three bones that bends, turns and changes size; "ball" has one bone,
 crosses in front of it and spins. The rest frame is the middle one, as §1.7 step 2 says. Some of
 the bone rotations are stored with the opposite sign, which E19 must take the shorter way
-through, and one Gaussian of the walker is at opacity 0, which E10 must not count.
+through, and one primitive of the walker is at opacity 0, which E10 must not count.
 
 It needs numpy and safetensors, not openftgs, and shares no code with the Rust workspace.
 """
@@ -109,13 +109,13 @@ def pack_weights(w: np.ndarray) -> np.ndarray:
 
 
 def walker(rng: np.random.Generator) -> dict:
-    """300 Gaussians around a column of three bones, 1.8 units high."""
+    """300 primitives around a column of three bones, 1.8 units high."""
     n, centers = 300, np.array([[-0.35, 0.0, z] for z in (-0.6, 0.0, 0.6)])
     z, a = rng.uniform(-0.9, 0.9, n), rng.uniform(0, 2 * np.pi, n)
     r = 0.13 + 0.05 * np.cos(3.0 * z)
     position = np.stack([-0.35 + r * np.cos(a), r * np.sin(a), z], 1)
     position[0] = (-0.35, 0.0, 1.3)  # opacity 0, above the others: no box counts it
-    # Each Gaussian follows the bones near its height.
+    # Each primitive follows the bones near its height.
     w = np.exp(-(((z[:, None] - centers[None, :, 2]) / 0.3) ** 2))
     w /= w.sum(1, keepdims=True)
     order = np.argsort(-w, axis=1)
@@ -146,7 +146,7 @@ def walker(rng: np.random.Generator) -> dict:
 
 
 def ball(rng: np.random.Generator) -> dict:
-    """100 Gaussians on a sphere: one bone, more than half a turn in all."""
+    """100 primitives on a sphere: one bone, more than half a turn in all."""
     n, center = 100, np.array([[0.35, -0.3, 0.1]])
     d = unit(rng.normal(size=(n, 3)))
     s = (np.arange(FRAMES) - REST) / REST
@@ -230,7 +230,7 @@ class Clip:
         self.size = tensors["object_scale"].astype(float)
 
     def posed(self, tau: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """E19: every Gaussian's position, rotation and scale at τ."""
+        """E19: every primitive's position, rotation and scale at τ."""
         last = len(self.at) - 1
         x = min(max((tau - self.tau0) * self.rate, 0.0), float(last))
         k = min(int(np.floor(x)), last - 1)
@@ -318,7 +318,7 @@ def write_frames(clip: Clip) -> None:
 
 
 def check_rest(clip: Clip) -> None:
-    """At the rest frame the posed Gaussians are the clip's rest values (E19): the bones stand at
+    """At the rest frame the posed primitives are the clip's rest values (E19): the bones stand at
     their centers, up to the codes' rounding."""
     mu, q, scale = clip.posed(clip.tau0 + REST / clip.rate)
     assert np.abs(mu - clip.position).max() < 5e-5
@@ -351,7 +351,7 @@ def main() -> None:
     write_clip(CLIP_DIR / "two.safetensors", tensors, metadata)
     write_frames(clip)
     write_listings()
-    print(f"clip: {len(clip.position)} Gaussians, {len(clip.center)} bones, {FRAMES} frames")
+    print(f"clip: {len(clip.position)} primitives, {len(clip.center)} bones, {FRAMES} frames")
 
 
 if __name__ == "__main__":

@@ -207,7 +207,7 @@ package versions, a rerun changes none.
   (§2.7).
 - `probes/R23_clip`, `probes/R24_clip_and_probe` (`.safetensors`, `.request.json`,
   `.renders.safetensors`): the clip of `clip/two.safetensors` posed by `make_clip_renders.py`
-  with E19 at each of the request's times, one short-lived copy of its Gaussians per time, alone
+  with E19 at each of the request's times, one short-lived copy of its primitives per time, alone
   and together with `probes/R2_overlap_deg3.safetensors`; and openftgs-plus's reference renders
   of it, which the player's renders of the clip itself are compared with (R-23, R-24).
 - `listing/index.json`, `listing/nginx.json`, `listing/apache.html`: the three listing bodies of

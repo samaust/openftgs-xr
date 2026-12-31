@@ -382,7 +382,7 @@ fn request_header<'a>(request: &'a Request, name: &str) -> Option<&'a str> {
 
 /// The file a decoded request path names (Q-39): the listing routes, else the regular
 /// file at that path under the fixtures root, or the `index.html` of the directory a path
-/// ending in `/` names; `None` for any other directory, a missing file or a path with an
+/// ending in `/` names (Q-487); `None` for any other directory, a missing file or a path with an
 /// empty, `.` or `..` segment.
 fn resolve(state: &State, path: &str) -> Option<PathBuf> {
     let listing = *lock(&state.listing);
@@ -402,7 +402,7 @@ fn resolve(state: &State, path: &str) -> Option<PathBuf> {
         return Some(state.root.join(relative));
     }
     let relative = path.strip_prefix('/')?;
-    // A directory answers its own index page, as web servers do.
+    // Q-487: a directory answers its own index page, as web servers do.
     let relative = &match relative.strip_suffix('/') {
         Some(directory) => format!("{directory}/index.html"),
         None => relative.to_owned(),
