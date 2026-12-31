@@ -50,7 +50,7 @@ pub struct SplatAsset {
 }
 
 impl SplatAsset {
-    /// A skinned clip's objects in the file's order, with the file's names, Gaussian
+    /// A skinned clip's objects in the file's order, with the file's names, primitive
     /// counts (as before any reduction, Q-478) and bone counts; empty for any other model.
     // Q-479
     pub fn objects(&self) -> &[ClipObject] {

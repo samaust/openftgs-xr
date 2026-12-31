@@ -2,7 +2,7 @@
 
 //! R-23, R-24 and R-25, a skinned clip (§3.2; E19, D-59, D-65): the committed clip of two
 //! objects drawn by the cull's second entry point, against openftgs's reference renders of
-//! its Gaussians posed by `tools/fixtures/make_clip_renders.py`, alone and overlapping a
+//! its primitives posed by `tools/fixtures/make_clip_renders.py`, alone and overlapping a
 //! probe in one frame; and its two objects against the same objects as separate clips
 //! (§1.5, D-64). Also its centers and trim (§1.4 stages 2 and 6, E17), two instances of it
 //! at two times in one frame (§1.4 stage 1), and its static bytes on the GPU (§1.12, Q-23).
@@ -31,7 +31,7 @@ fn clip() -> Model {
 /// R-23: three times on frames, between them, and past the last one.
 #[test]
 #[ignore = "gpu"]
-fn gpu_r23_the_clip_against_its_posed_gaussians() {
+fn gpu_r23_the_clip_against_its_posed_primitives() {
     let _layer = layer_messages(); // R-16, Q-105
     let (_, request) = probe("R23_clip");
     let items = render_items("R23_clip", &clip(), &request, &reference_render("R23_clip"));
@@ -193,7 +193,7 @@ fn gpu_a_clips_centers_colormaps_and_trim() {
         box_max: Vec3::new(middle, 100.0, 100.0),
         ..Trim::default()
     };
-    let drawn = |i: &usize| clip.opacity[*i] >= clip.conventions.alpha_skip;
+    let drawn = |i: &usize| clip.opacity[*i] > clip.conventions.alpha_skip;
     let active = (0..clip.len()).filter(drawn).count();
     let inside = (0..clip.len())
         .filter(drawn)

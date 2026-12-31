@@ -92,6 +92,14 @@ pub(crate) struct ModelBuffers {
     pub(crate) uniform: wgpu::Buffer,
 }
 
+/// Where a skinned clip's motion lies: a long clip's is large, so a model uploaded from
+/// shared arrays reads theirs and makes no second copy.
+enum Motion {
+    None,
+    Own(Box<Skin>),
+    Shared(std::sync::Arc<GpuArrays>),
+}
+
 /// One model on the GPU (§2.1): the SoA buffers of `GpuArrays`, the temporal index, one
 /// uniform block.
 pub struct GpuModel {
@@ -111,7 +119,7 @@ pub struct GpuModel {
     /// The bytes of one SH range, W · 4, on the model's device (Q-377).
     pub(crate) sh_range_bytes: u64,
     /// A skinned clip's bones and their motion, which stay in CPU memory (§1.4 stage 1).
-    pub(crate) motion: Option<Skin>,
+    motion: Motion,
     n: u32,
     /// The model's static bytes, reserved on its device until the model is dropped (Q-74).
     reservation: Reservation,
@@ -299,6 +307,15 @@ fn reserve_logged(dev: &SplatDevice, arrays: &GpuArrays) -> Result<Reservation, 
 }
 
 impl GpuModel {
+    /// A skinned clip's bones and their motion; `None` for any other model.
+    pub(crate) fn motion(&self) -> Option<&Skin> {
+        match &self.motion {
+            Motion::None => None,
+            Motion::Own(skin) => Some(skin),
+            Motion::Shared(arrays) => arrays.motion.as_ref(),
+        }
+    }
+
     /// Uploads `arrays` (packed by `pack_for_gpu` in the order `index` was built for) with
     /// the model's conventions in its uniform block (D-39).
     ///
@@ -364,7 +381,10 @@ impl GpuModel {
             conventions: conv.clone(),
             speed_p99: speed_percentile_99(arrays),
             sh_range_bytes: sh_range,
-            motion: arrays.motion.clone(),
+            motion: arrays
+                .motion
+                .clone()
+                .map_or(Motion::None, |m| Motion::Own(Box::new(m))),
             n: arrays.n,
             reservation,
         })
@@ -542,7 +562,10 @@ impl ModelUpload {
             conventions: conv.clone(),
             speed_p99,
             sh_range_bytes: sh_range,
-            motion: arrays.motion.clone(),
+            motion: match arrays.motion {
+                Some(_) => Motion::Shared(std::sync::Arc::clone(&arrays)),
+                None => Motion::None,
+            },
             n: arrays.n,
             reservation,
         };

@@ -435,9 +435,9 @@ impl SplatPasses {
     ///
     /// Stage 1 on the CPU: each instance's uniform block (its pose, τ_m − τ₀ as float32,
     /// the SH degree, E14's transform, the mode) and its dispatch ranges from the temporal
-    /// index (E3), and for a skinned clip its bones at τ_m (E19). Stage 2: one cull dispatch per instance and kind, splats before centers,
-    /// so the centers region follows the splats (Q-78). Stage 3: one workgroup clamps
-    /// the counts to C and writes the sort's dispatch arguments. Stage 4: the radix sort
+    /// index (E3), and for a skinned clip its bones at τ_m (E19). Stage 2: one cull dispatch
+    /// per instance and kind, splats before centers, so the centers region follows the
+    /// splats (Q-78). Stage 3: one workgroup clamps the counts to C and writes the sort's dispatch arguments. Stage 4: the radix sort
     /// of the splats' (k̄, slot) pairs, its own compute pass, every dispatch indirect; the
     /// sorted slots end in the first payload buffer (D-33). In per-view mode E4's eye
     /// and E8's depth are the camera's of `cull_views[0]` (`sort_pose` is not read); in
@@ -564,7 +564,7 @@ impl SplatPasses {
                 let b = &draw.model.buffers;
                 // E19: a clip's bones and weights, and its bones at this instance's τ, in
                 // the places of the time center and the velocity (§2.4).
-                let bones = draw.model.motion.as_ref().map(|motion| {
+                let bones = draw.model.motion().map(|motion| {
                     let block = bone_block(motion, draw.model.tau0, draw.tau);
                     self.buffer_with("ftgsxr bones", &block, BufferUsages::STORAGE)
                 });
@@ -609,7 +609,7 @@ impl SplatPasses {
                 if x == 0 {
                     continue;
                 }
-                let clip = models[i].model.motion.is_some();
+                let clip = models[i].model.motion().is_some();
                 pass.set_pipeline(match (kind, clip) {
                     (Kind::Splats, false) => &self.cull.splats,
                     (Kind::Centers, false) => &self.cull.centers,
@@ -1292,7 +1292,7 @@ fn draw_constants(draw: &ModelDraw) -> [u8; DRAW_CONSTANTS_BYTES] {
         RenderMode::Splats | RenderMode::Hidden => (Colormap::Dc, 0.0),
     };
     // A clip's rows have no time center and no velocity (§1.4 stage 6).
-    let clip = draw.model.motion.is_some();
+    let clip = draw.model.motion().is_some();
     let colormap: u32 = match colormap {
         Colormap::Dc => 0,
         Colormap::TimeCenter | Colormap::Speed if clip => 0,

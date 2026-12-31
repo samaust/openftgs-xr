@@ -536,6 +536,12 @@ fn kept(t: Temporal) -> bool {
     return true;
 }
 
+// `kept` for a clip's row: one with opacity at or below α_skip is culled at every τ (E19's
+// E3), in centers mode too.
+fn kept_clip(t: Temporal) -> bool {
+    return t.sigma_eff > model.alpha_skip && kept(t);
+}
+
 // μ^S (E5).
 fn stage_position(mu: vec3<f32>) -> vec3<f32> {
     return inst.scale * (inst.rotation * mu) + inst.translation;
@@ -583,7 +589,7 @@ fn cull_splats_clip(
         return;
     }
     let s = skinned(row);
-    if !kept(s.t) {
+    if !kept_clip(s.t) {
         return;
     }
     let mu_s = stage_position(s.t.mu);
@@ -720,7 +726,7 @@ fn cull_centers_clip(
         return;
     }
     let s = skinned(row);
-    if !kept(s.t) {
+    if !kept_clip(s.t) {
         return;
     }
     center_disc(row, s.t, 0.0, 0.0);

@@ -123,7 +123,7 @@ A skinned clip (§1.2, E19) differs from other models in stages 1 and 2 only; it
 - **Several objects** (D-64) are one draw. An object's bones are counted over the whole clip, so the shader never learns which object a row belongs to; its size factor comes with the bone. `SplatAsset::objects` gives the names and counts to the scene panel (Q-479), those of the file even after a reduction (Q-478).
 - **The debug views.** A clip's rows have no time center and no speed, so those two colormaps show its color (§1.4 stage 6).
 
-R-23 compares clip frames with openftgs's own renders of the same frames baked to exchange models, R-24 centers mode, and R-25 a clip of two objects with the two drawn as clips of their own.
+R-23 compares clip frames with openftgs's own renders of the same frames baked to exchange models, R-24 a clip overlapping an `ftgs-if` model (D-5), and R-25 a clip of two objects with the two drawn as clips of their own.
 
 ## The layer's density map (D-58)
 
