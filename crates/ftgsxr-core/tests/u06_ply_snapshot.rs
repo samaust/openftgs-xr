@@ -3,8 +3,9 @@
 //! U-6 (§1.2 the PLY snapshot, D-41, `cpu` lane): openftgs's `write_ply` output of the probe
 //! `R2_overlap_deg3` at τ = 1.3 (Q-10) against the probe's own per-time arrays at τ (E1, E2):
 //! positions within 10⁻⁶, scales within 10⁻⁶ relative (log round trip), opacity within 10⁻⁶
-//! (logit round trip), SH reordered exactly, quaternions equal; an ASCII PLY and an unknown
-//! property name are refused.
+//! (logit round trip), SH reordered exactly, quaternions equal; an ASCII PLY, an unknown
+//! property name and a file with some of the three normals are refused; without normals the
+//! file gives the same model.
 
 use std::fs;
 
@@ -157,4 +158,60 @@ fn u06_f_rest_count_and_missing_names() {
     // A required property missing.
     let missing = with_header(|h| h.replace("property float rot_3\n", ""));
     assert_eq!(read_ply(&missing).unwrap_err().code(), "E-FILE-KEYS");
+}
+
+/// The snapshot without the properties `drop`, in its header and in every row.
+fn without(drop: &[&str]) -> Vec<u8> {
+    let bytes = snapshot_bytes();
+    let end = bytes
+        .windows(11)
+        .position(|w| w == b"end_header\n")
+        .unwrap()
+        + 11;
+    let header = std::str::from_utf8(&bytes[..end]).unwrap();
+    let property = |line: &str| line.strip_prefix("property float ").map(str::to_owned);
+    let names: Vec<String> = header.lines().filter_map(property).collect();
+    let dropped = |name: &str| drop.contains(&name);
+    let mut out: Vec<u8> = header
+        .split_inclusive('\n')
+        .filter(|line| !property(line.trim_end()).is_some_and(|name| dropped(&name)))
+        .flat_map(str::bytes)
+        .collect();
+    for row in bytes[end..].chunks_exact(4 * names.len()) {
+        for (value, name) in row.as_chunks::<4>().0.iter().zip(&names) {
+            if !dropped(name) {
+                out.extend_from_slice(value);
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn u06_without_normals_the_same_model() {
+    let bytes = without(&["nx", "ny", "nz"]);
+    // Three header lines and three float32 per row are gone.
+    let gone = 3 * "property float nx\n".len() + 3 * 4 * probe().len();
+    assert_eq!(bytes.len(), snapshot_bytes().len() - gone);
+    let bare = read_ply(&bytes).unwrap();
+    // The identity is the file's own SHA-256 (D-40); everything else is the same.
+    assert_eq!(bare.identity, sha256(&bytes));
+    let mut whole = read_ply(&snapshot_bytes()).unwrap();
+    whole.identity = bare.identity;
+    assert_eq!(bare, whole);
+}
+
+#[test]
+fn u06_some_of_the_normals_refused() {
+    // U-6's case, only `nx`; and with two of the three (§1.2, "all three or none"; Q-35).
+    for (drop, missing) in [
+        (&["ny", "nz"][..], "ny"),
+        (&["nx"][..], "nx"),
+        (&["ny"][..], "ny"),
+        (&["nz"][..], "nz"),
+    ] {
+        let error = read_ply(&without(drop)).unwrap_err();
+        assert_eq!(error.code(), "E-FILE-KEYS", "without {drop:?}");
+        assert!(error.to_string().contains(missing), "{error}");
+    }
 }
