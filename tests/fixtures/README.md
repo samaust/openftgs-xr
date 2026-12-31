@@ -189,6 +189,12 @@ package versions, a rerun changes none.
   `ftgs export`; `checkpoint/tiny.tau0.ply`: its `write_ply` snapshot at τ₀.
 - `checkpoint/single/`, `checkpoint/single.safetensors`: the same training on `single.json`, a
   single-timestamp checkpoint (τ₀ = τ₁, U-5's unit 1), and its `ftgs export`.
+- `clip/two.safetensors`: a synthetic skinned clip (`ftgsxr-clip` v1, §1.2) of two objects over
+  nine frames, `walker` (three bones, a changing size) and `ball` (one bone), written by
+  `tools/fixtures/make_clip.py` from §1.2's table and not by the player's writer (U-43);
+  `clip/walker/frame_NNN.ply`, `clip/ball/frame_NNN.ply`: the same animation as PLY frames, one
+  folder per object, posed from the clip's own values by that script's E19 (U-46). It is
+  synthetic because actionmeshv2's outputs are limited to noncommercial research (§2.7).
 - `listing/index.json`, `listing/nginx.json`, `listing/apache.html`: the three listing bodies of
   U-27 and U-31, **written by hand from the documented formats** (the player's `ftgsxr-index`,
   §1.11; nginx's `autoindex_format json` and Apache's `mod_autoindex` HTML, spec Appendix A row

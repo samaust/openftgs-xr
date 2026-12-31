@@ -61,5 +61,7 @@ mod u38_model_bounds;
 mod u39_trim;
 mod u40_trimmed_bounds;
 mod u42_trim_handles;
+mod u43_clip;
+mod u44_clip_rejections;
 mod u45_skinning;
 mod write_exchange;

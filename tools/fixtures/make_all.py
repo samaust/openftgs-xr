@@ -5,8 +5,8 @@ Usage, from anywhere, with the Python environment where openftgs is installed:
 
     $OPENFTGS_REPO/.venv/bin/python tools/fixtures/make_all.py
 
-It removes and rewrites probes/, merged/, checkpoint/ and listing/ (make_probes.py,
-merge_posed.py, make_checkpoint.py, make_listings.py, in that order), then writes README.md (the
+It removes and rewrites probes/, merged/, clip/, checkpoint/ and listing/ (make_probes.py,
+merge_posed.py, make_clip.py, make_checkpoint.py, make_listings.py, in that order), then writes README.md (the
 provenance: the openftgs commit, the package versions, the commands, the adapter's `info` reply)
 and SHA256SUMS over every file of tests/fixtures/, other tickets' hand-written files included.
 It ends by naming the files whose checksum changed against the SHA256SUMS it replaced.
@@ -26,8 +26,8 @@ from fixture_common import FIXTURES, THREADS, WORK, environment, program
 from make_checkpoint import CONFIG
 
 HERE = Path(__file__).resolve().parent
-GENERATED = ("probes", "merged", "checkpoint", "listing")
-SCRIPTS = ("make_probes.py", "merge_posed.py", "make_checkpoint.py")
+GENERATED = ("probes", "merged", "clip", "checkpoint", "listing")
+SCRIPTS = ("make_probes.py", "merge_posed.py", "make_clip.py", "make_checkpoint.py")
 LISTINGS = "make_listings.py"  # last, after `keep_unchanged`: it copies files of the others
 CHECKPOINTS = ("checkpoint/tiny", "checkpoint/single")
 # A checkpoint's generator states: Python's `random` state is unseeded, so it differs between
@@ -252,6 +252,12 @@ package versions, a rerun changes none.
   `ftgs export`; `checkpoint/tiny.tau0.ply`: its `write_ply` snapshot at τ₀.
 - `checkpoint/single/`, `checkpoint/single.safetensors`: the same training on `single.json`, a
   single-timestamp checkpoint (τ₀ = τ₁, U-5's unit 1), and its `ftgs export`.
+- `clip/two.safetensors`: a synthetic skinned clip (`ftgsxr-clip` v1, §1.2) of two objects over
+  nine frames, `walker` (three bones, a changing size) and `ball` (one bone), written by
+  `tools/fixtures/make_clip.py` from §1.2's table and not by the player's writer (U-43);
+  `clip/walker/frame_NNN.ply`, `clip/ball/frame_NNN.ply`: the same animation as PLY frames, one
+  folder per object, posed from the clip's own values by that script's E19 (U-46). It is
+  synthetic because actionmeshv2's outputs are limited to noncommercial research (§2.7).
 - `listing/index.json`, `listing/nginx.json`, `listing/apache.html`: the three listing bodies of
   U-27 and U-31, **written by hand from the documented formats** (the player's `ftgsxr-index`,
   §1.11; nginx's `autoindex_format json` and Apache's `mod_autoindex` HTML, spec Appendix A row

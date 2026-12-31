@@ -103,7 +103,7 @@ impl Skin {
         ] {
             check_bounds(key, &bounds)?;
         }
-        self.validate_objects(n)?;
+        check_objects(&self.objects, n, b)?;
         if let Some(i) = self
             .center
             .iter()
@@ -154,34 +154,30 @@ impl Skin {
         }
         Ok(())
     }
+}
 
-    /// The objects' rules (§1.2): 1 to 64 of them, 1 to 256 bones each, their counts
-    /// adding up to N and B (E-FILE-VALUE).
-    fn validate_objects(&self, n: usize) -> Result<(), CoreError> {
-        let value = |text: String| Err(CoreError::Value(text));
-        if !(1..=MAX_OBJECTS).contains(&self.objects.len()) {
-            return value(format!("objects: {} of them", self.objects.len()));
-        }
-        if let Some(o) = self
-            .objects
-            .iter()
-            .find(|o| !(1..=MAX_BONES).contains(&o.bones))
-        {
-            return value(format!("objects: {:?} has {} bones", o.name, o.bones));
-        }
-        let sum = |count: fn(&ClipObject) -> u32| -> u64 {
-            self.objects.iter().map(|o| u64::from(count(o))).sum()
-        };
-        for (key, found, expected) in [
-            ("gaussians", sum(|o| o.gaussians), n),
-            ("bones", sum(|o| o.bones), self.center.len()),
-        ] {
-            if found != expected as u64 {
-                return value(format!("objects: {found} {key} in all, not {expected},"));
-            }
-        }
-        Ok(())
+/// The objects' rules (§1.2): 1 to 64 of them, 1 to 256 bones each, their counts adding up
+/// to the `n` rows and `b` bones (E-FILE-VALUE).
+pub(crate) fn check_objects(objects: &[ClipObject], n: usize, b: usize) -> Result<(), CoreError> {
+    let value = |text: String| Err(CoreError::Value(text));
+    if !(1..=MAX_OBJECTS).contains(&objects.len()) {
+        return value(format!("objects: {} of them", objects.len()));
     }
+    if let Some(o) = objects.iter().find(|o| !(1..=MAX_BONES).contains(&o.bones)) {
+        return value(format!("objects: {:?} has {} bones", o.name, o.bones));
+    }
+    let sum = |count: fn(&ClipObject) -> u32| -> u64 {
+        objects.iter().map(|o| u64::from(count(o))).sum()
+    };
+    for (key, found, expected) in [
+        ("gaussians", sum(|o| o.gaussians), n),
+        ("bones", sum(|o| o.bones), b),
+    ] {
+        if found != expected as u64 {
+            return value(format!("objects: {found} {key} in all, not {expected},"));
+        }
+    }
+    Ok(())
 }
 
 /// A box as a file's three \[lo, hi\] pairs (§1.2).

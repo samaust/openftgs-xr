@@ -95,6 +95,10 @@ pub(crate) fn dtype_name(dtype: Dtype) -> String {
     match dtype {
         Dtype::F32 => "float32".to_owned(),
         Dtype::F64 => "float64".to_owned(),
+        Dtype::U8 => "uint8".to_owned(),
+        Dtype::U16 => "uint16".to_owned(),
+        Dtype::U32 => "uint32".to_owned(),
+        Dtype::I16 => "int16".to_owned(),
         other => format!("{other:?}"),
     }
 }
@@ -123,7 +127,7 @@ pub(crate) fn check_tensor(
     Ok(())
 }
 
-/// Little-endian values as `T` (a float or an array of floats): cast in place when the bytes
+/// Little-endian values as `T` (a number or an array of numbers): cast in place when the bytes
 /// are aligned for `T` (and the machine is little-endian), copied value by value otherwise;
 /// in both cases into an owned vector (§1.2: "no alignment of the data is guaranteed").
 /// `from_le` reads one `T` from its `size_of::<T>()` bytes.
@@ -149,4 +153,56 @@ pub(crate) fn f64_le(b: &[u8]) -> f64 {
 /// `K` little-endian float32 values from `4 K` bytes.
 pub(crate) fn f32s_le<const K: usize>(b: &[u8]) -> [f32; K] {
     std::array::from_fn(|i| f32_le(&b[4 * i..4 * i + 4]))
+}
+
+/// One tensor to write: its name, dtype as the header names it, shape and little-endian
+/// bytes.
+pub(crate) type TensorOut<'a> = (&'a str, &'a str, Vec<usize>, Vec<u8>);
+
+/// The data section's alignment: the header is padded with spaces so the data starts at a
+/// multiple of 8 bytes in the file, and the callers put their widest tensors first, so every
+/// tensor is aligned to its dtype.
+const ALIGN: usize = 8;
+
+/// A safetensors file's bytes (§1.2): the compact JSON header, `__metadata__` first, then
+/// the tensors, both in the order given.
+pub(crate) fn write(metadata: &[(&str, String)], tensors: &[TensorOut<'_>]) -> Vec<u8> {
+    let mut header = String::from("{\"__metadata__\":{");
+    for (i, (key, value)) in metadata.iter().enumerate() {
+        if i > 0 {
+            header.push(',');
+        }
+        header.push_str(&json_string(key));
+        header.push(':');
+        header.push_str(&json_string(value));
+    }
+    header.push('}');
+    let mut offset = 0usize;
+    for (name, dtype, shape, bytes) in tensors {
+        let shape: Vec<String> = shape.iter().map(usize::to_string).collect();
+        let end = offset + bytes.len();
+        header.push_str(&format!(
+            ",{}:{{\"dtype\":{},\"shape\":[{}],\"data_offsets\":[{offset},{end}]}}",
+            json_string(name),
+            json_string(dtype),
+            shape.join(","),
+        ));
+        offset = end;
+    }
+    header.push('}');
+    let start = SAFETENSORS_PREFIX + header.len();
+    header.push_str(&" ".repeat((ALIGN - start % ALIGN) % ALIGN));
+
+    let mut out = Vec::with_capacity(SAFETENSORS_PREFIX + header.len() + offset);
+    out.extend_from_slice(&(header.len() as u64).to_le_bytes());
+    out.extend_from_slice(header.as_bytes());
+    for (_, _, _, bytes) in tensors {
+        out.extend_from_slice(bytes);
+    }
+    out
+}
+
+/// `s` as a JSON string literal.
+fn json_string(s: &str) -> String {
+    serde_json::to_string(s).expect("invariant: a string serializes to JSON")
 }
