@@ -672,7 +672,8 @@ fn reduce_count(info: &ModelInfo, gpu: Option<&SplatGpu>, tier: &SplatTierState)
         sh_cap: Some(tier.sh_cap),
         ..tier.tier.layout
     };
-    let per = memory_estimate(1, info.sh_degree, &opts, false)
+    let clip = matches!(info.kind, ModelKind::Clip { .. });
+    let per = memory_estimate(1, info.sh_degree, &opts, false, clip)
         .static_bytes
         .max(1);
     let limits = dev.device().limits();

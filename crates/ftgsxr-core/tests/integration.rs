@@ -50,6 +50,7 @@ mod u15_ray_hit;
 mod u16_grab_transforms;
 mod u18_presets_fit_floor;
 mod u19_occlusion_weight;
+mod u23_clip_layout;
 mod u23_layout;
 mod u24_render_request;
 mod u25_renders;

@@ -78,7 +78,7 @@ fn gpu_i13_over_budget_is_an_e_mem_budget_toast_with_n() {
     let (model, _) = probe("P1");
     let n = model.len() as u64;
     let mut tier = QualityTier::by_name("desktop").unwrap();
-    let full = memory_estimate(n, model.sh_degree, &tier.layout, false).static_bytes;
+    let full = memory_estimate(n, model.sh_degree, &tier.layout, false, false).static_bytes;
     tier.memory_budget_bytes = full / 2;
     let mut t = TestApp::gpu_with(
         "i13t-budget",

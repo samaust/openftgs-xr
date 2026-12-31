@@ -594,6 +594,8 @@ mod tests {
             rotation: vec![],
             opacity: vec![],
             sh: vec![],
+            skin: None,
+            motion: None,
         }
     }
 
@@ -622,6 +624,8 @@ mod tests {
             rotation: b(8 * n_, 7),
             opacity: b(2 * n_ + 2, 11),
             sh: b(6 * n_ + 2, 13),
+            skin: None,
+            motion: None,
         }
     }
 
@@ -1090,6 +1094,8 @@ mod tests {
             rotation: vec![],
             opacity: vec![],
             sh: vec![],
+            skin: None,
+            motion: None,
         };
         let bytes = model_uniform(&arrays, &conv, 4096);
         let word = |i: usize| <[u8; 4]>::try_from(&bytes[4 * i..4 * i + 4]).unwrap();
