@@ -202,6 +202,7 @@ fn decode(bytes: &[u8]) -> Result<Model, CoreError> {
         producer: h.producer,
         identity: [0; 32],
         kind: ModelKind::ExchangeFile,
+        skin: None,
     };
     debug_assert_eq!(model.len(), h.n);
     finish(&mut model, h.conventions)?;

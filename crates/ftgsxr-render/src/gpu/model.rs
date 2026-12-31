@@ -646,6 +646,7 @@ mod tests {
             producer: String::new(),
             identity: [0; 32],
             kind: ftgsxr_core::ModelKind::ExchangeFile,
+            skin: None,
         };
         TemporalIndex::build(&model).0
     }

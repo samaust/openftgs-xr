@@ -44,6 +44,7 @@ fn model(n: usize, tau0: f64, tau1: f64) -> Model {
         producer: String::new(),
         identity: [0; 32],
         kind: ModelKind::ExchangeFile,
+        skin: None,
     }
 }
 

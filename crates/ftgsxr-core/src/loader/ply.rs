@@ -230,6 +230,7 @@ fn decode(bytes: &[u8]) -> Result<Model, CoreError> {
         producer: h.producer,
         identity: [0; 32],
         kind: ModelKind::Ply,
+        skin: None,
     };
     finish(&mut model, Ok(RenderConventions::default()))?;
     Ok(model)

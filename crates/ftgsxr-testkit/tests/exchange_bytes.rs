@@ -32,6 +32,7 @@ fn two_rows() -> Model {
         producer: "a \"quoted\" producer".to_owned(),
         identity: [0; 32],
         kind: ModelKind::ExchangeFile,
+        skin: None,
     }
 }
 

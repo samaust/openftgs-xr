@@ -77,6 +77,7 @@ pub fn model(rows: &[Row]) -> Model {
         producer: String::new(),
         identity: [0; 32],
         kind: ModelKind::ExchangeFile,
+        skin: None,
     };
     for r in rows {
         m.position.push(r.position);

@@ -474,6 +474,10 @@ fn convert(input: &Path, out: &Path) -> Result<(), HeadlessError> {
         ModelKind::Checkpoint { .. } | ModelKind::Ply => {
             write_exchange(out, &model).map_err(|e| core_input(out, &e))
         }
+        ModelKind::Clip { .. } => Err(core_input(
+            input,
+            &CoreError::Format("a skinned clip, which ftgs-if cannot hold".to_owned()),
+        )),
     }
 }
 

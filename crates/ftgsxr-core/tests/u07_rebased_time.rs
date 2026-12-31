@@ -36,6 +36,7 @@ fn model(rows: &[(f64, f64)]) -> Model {
         producer: String::new(),
         identity: [0; 32],
         kind: ModelKind::ExchangeFile,
+        skin: None,
     }
 }
 

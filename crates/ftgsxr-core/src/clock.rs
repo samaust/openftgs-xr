@@ -287,9 +287,15 @@ impl ModelTime {
     /// centers ÷ r_m when there are at least two and it lies within [1/480 s, T_τ/r_m]; else
     /// a checkpoint's Δt_f·T_τ/r_m; else 1/30 s.
     ///
+    /// A skinned clip's is 1/`frame_rate`, whatever its rows hold.
+    ///
     /// T_τ and r_m are this mapping's (`span`, `rate`); the model gives its time centers and
     /// its kind (Q-20).
     pub fn frame_step_s(&self, model: &Model) -> f64 {
+        // D-32: a clip's own frames.
+        if let ModelKind::Clip { frame_rate, .. } = model.kind {
+            return 1.0 / frame_rate;
+        }
         let span_s = self.span.span() / self.rate;
         // D-32: the median spacing, bounded.
         if let Some(median) = median_spacing(&model.time_center) {

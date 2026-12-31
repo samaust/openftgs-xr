@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! openftgs-xr foundation: the model and its three readers (§1.2), E1–E5 and E8–E11
-//! on the CPU, the temporal index, the clock, the GPU layout, and the openftgs request
+//! openftgs-xr foundation: the model and its readers (§1.2), E1–E5, E8–E11 and
+//! E19 on the CPU, the temporal index, the clock, the GPU layout, and the openftgs request
 //! and renders formats (§2.1). M-1 fills its modules.
 
 #![forbid(unsafe_code)]
@@ -16,6 +16,7 @@ pub mod loader;
 pub mod motion;
 pub mod pose;
 pub mod sh;
+pub mod skin;
 pub mod types;
 
 // Q-65, Q-72: the exchange writer.
@@ -26,11 +27,12 @@ pub use formats::{
 };
 pub use pose::{Grab, Preset, ScaleLimits, TwoHandGrab, fit_pose, ray_hit, snap_to_floor};
 pub use types::{
-    Aabb, Camera, CoreError, Fov, Intrinsics, Model, ModelInfo, ModelKind, Pose, RenderConventions,
-    TimeSpan, Trim, TrimHandle, TrimMode,
+    Aabb, BonePose, Camera, ClipObject, CoreError, Fov, Intrinsics, Model, ModelInfo, ModelKind,
+    Pose, RenderConventions, Skin, TimeSpan, Trim, TrimHandle, TrimMode,
 };
 
 pub use sh::{SH_C0, sh_basis, sh_color};
+pub use skin::{bones_at, skinned};
 
 pub use covariance::{
     Projected, alpha_at, covariance, occlusion_weight, posed_covariance, project, quat_from_wxyz,

@@ -64,6 +64,7 @@ fn corners_model() -> Model {
         producer: "i24".into(),
         identity: [0; 32],
         kind: ModelKind::ExchangeFile,
+        skin: None,
     }
 }
 

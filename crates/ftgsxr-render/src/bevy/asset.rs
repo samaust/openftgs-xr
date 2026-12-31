@@ -123,6 +123,9 @@ fn read_model(bytes: &ModelBytes, kind_hint: Option<ModelKind>) -> Result<(Model
                             .into(),
                     ));
                 }
+                Some(ModelKind::Clip { .. }) => {
+                    return Err(CoreError::Format("a skinned clip".into()));
+                }
                 None if b.starts_with(b"ply") => read_ply(b)?,
                 None => read_exchange(b)?,
             };
@@ -160,6 +163,7 @@ fn select_rows(model: &Model, rows: &[u32]) -> Model {
         producer: model.producer.clone(),
         identity: model.identity,
         kind: model.kind,
+        skin: None,
     }
 }
 
@@ -188,6 +192,7 @@ mod tests {
             producer: String::new(),
             identity: [7; 32],
             kind: ModelKind::ExchangeFile,
+            skin: None,
         }
     }
 
