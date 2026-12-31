@@ -113,9 +113,9 @@ fn read_header(bytes: &[u8]) -> Result<Header, CoreError> {
             rest += 1;
         }
     }
-    let normals = NORMALS.iter().any(|name| columns.contains_key(*name));
-    let required = NAMED.iter().chain(NORMALS.iter().filter(|_| normals));
-    for name in required {
+    let has_normals = NORMALS.iter().any(|name| columns.contains_key(*name));
+    let normals: &[&str] = if has_normals { &NORMALS } else { &[] };
+    for name in NAMED.iter().chain(normals) {
         if !columns.contains_key(*name) {
             return Err(CoreError::Keys((*name).to_owned()));
         }
