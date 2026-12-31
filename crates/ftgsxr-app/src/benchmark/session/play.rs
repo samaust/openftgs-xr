@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+//! The session's runs that play a model over its span (`Plan`): Dv-5, and a skinned
+//! clip's Dv-15 and B-10.
+//!
 //! Dv-5 on the headset (§3.4 Dv-5, §1.12 P-1, P-3, P-4; Q-407, Q-438, Q-439): the
 //! session benchmark `Dv-5`. In `quest-balanced`, with passthrough and occlusion on and
 //! the governor off, the budget model loads as a held instance, its load timed from the
@@ -9,30 +12,95 @@
 //! statistics block's f_gpu and sort time kept. The file holds P-1 on the largest f_gpu,
 //! P-3 on the load and P-4 on the largest sort time (`protocol::conclude_dv5`); the host
 //! judges them (Q-438).
-// Q-407, Q-438, Q-439
+//!
+//! Dv-15 and B-10 (§3.4, §3.5, §1.12 P-6; Q-486) take the same steps with occlusion off:
+//! the clip, fitted to 1 m, is held straight ahead of the eyes' midpoint and played once
+//! at each of the run's distances, 2 m for Dv-15, which holds P-6 on the largest f_gpu,
+//! 2 m then 0.5 m for B-10, which judges nothing (`protocol::conclude_clip`).
+// Q-407, Q-438, Q-439, Q-486
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use bevy::log::{info, warn};
 use bevy::prelude::{Entity, On, ResMut, Resource, World};
-use ftgsxr_core::{Pose, hex, open_model};
+use ftgsxr_core::{ModelKind, Pose, hex, open_model};
 use ftgsxr_io::Settings;
 use ftgsxr_render::{FrameStats, SplatEvent, SplatStats, SplatTierState};
 
-use super::protocol::{Observed, Play, Setup, View, conclude_dv5, play_tau, steps, with};
+use super::protocol::{
+    Observed, Play, Setup, View, ahead, conclude_clip, conclude_dv5, play_tau, steps, transplant,
+    with,
+};
 use super::{
     LOAD_TIMEOUT, Prepared, REACH_TIMEOUT, SAVE_WAIT, SETTLE, WARM_UP, adapter, finish, head,
-    pose_instance, reached, setup_json, spawn, tier_of, write,
+    place, reached, setup_json, spawn, tier_of, write,
 };
 use crate::benchmark::Measured;
 use crate::benchmark::json::Json;
 use crate::persist::SettingsRes;
 use crate::ui::{HudData, XrDisplay};
 
-/// The benchmark's name in `SessionBench` (Q-438).
-pub(crate) const NAME: &str = "Dv-5";
-/// Dv-5's tier (§3.4).
+/// Where a run holds its model.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Hold {
+    /// Where orbit camera 0 sees it (Q-438).
+    Orbit,
+    /// Fitted to 1 m, straight ahead at this distance in metres (Q-486).
+    Ahead(f64),
+}
+
+/// A run that plays its model, by its name in `SessionBench`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Plan {
+    name: &'static str,
+    /// Where the model is held; it is played once at each.
+    holds: &'static [Hold],
+}
+
+/// The runs: Dv-5 (Q-438), and P-6's Dv-15 and B-10 on a skinned clip (Q-486).
+// Q-438, Q-486
+const PLANS: [Plan; 3] = [
+    Plan {
+        name: "Dv-5",
+        holds: &[Hold::Orbit],
+    },
+    Plan {
+        name: "Dv-15",
+        holds: &[Hold::Ahead(2.0)],
+    },
+    Plan {
+        name: "B-10",
+        holds: &[Hold::Ahead(2.0), Hold::Ahead(0.5)],
+    },
+];
+
+impl Plan {
+    /// The run named `name`, if it plays its model.
+    pub(super) fn named(name: &str) -> Option<Plan> {
+        PLANS.into_iter().find(|p| p.name == name)
+    }
+
+    /// Whether the run is on a skinned clip.
+    fn on_clip(self) -> bool {
+        self.holds[0] != Hold::Orbit
+    }
+
+    /// The setup: passthrough on, lighting off, the runtime's rate, and occlusion on for
+    /// Dv-5 (§3.4), off for a clip (§1.12 P-6).
+    fn setup(self) -> Setup {
+        Setup {
+            tier: TIER,
+            sort: None,
+            refresh_hz: None,
+            occlusion: !self.on_clip(),
+            lighting: "off",
+            view: View::Orbit,
+        }
+    }
+}
+
+/// The runs' tier (§3.4, §1.12 P-6).
 const TIER: &str = "quest-balanced";
 /// Frames the eyes draw before the load's clock starts (Q-439): after the session's
 /// start and its warm-up, and a tier switch's new device (Q-239).
@@ -47,8 +115,11 @@ const PLAY_SLACK: Duration = Duration::from_secs(20);
 const NOTE: &str = "Dv-5 (Q-407, Q-438): the instance is posed each frame where the eyes' midpoint sees it as orbit camera 0 does and played at speed 1 over the model's span; every distinct statistics block of the play (the first two frames' blocks, the warm-up's, left out; two frames past the span's end kept) is judged: P-1 on frame_gpu_ms_max, the largest gpu_times_ms.total (f_gpu, Q-403), P-4 on frame_sort_ms_max, the largest gpu_times_ms.sort; blocks skipped while the GPU falls behind (Q-81) are not seen, so blocks may be fewer than frames";
 /// The note on Dv-5's load time.
 const LOAD_NOTE: &str = "Dv-5's load_s (Q-439) is one load in the running session (begun once both eyes have drawn 30 frames and 2 s more have passed), from the start of the file's read to the instance's Uploaded (read, parse, validate, pack on the task pool, upload at 64 MB per frame), against B-5's median of three on the headless device; the file was just read for its bounds, so the page cache may hold it and the time is a lower bound for a cold read (as B-5's)";
+/// The note on Dv-15's and B-10's figures.
+// Q-486
+const CLIP_NOTE: &str = "the skinned clip, its content box's longest side fitted to 1 m, is held each frame straight ahead of the eyes' midpoint with the box's center at distance_m, and played once at speed 1 over its span at each distance; every distinct statistics block of a play (the first two frames' blocks, the warm-up's, left out; two frames past the span's end kept) counts in frame_gpu_ms_max and frame_gpu_ms_median, gpu_times_ms.total (f_gpu, Q-403); passthrough on, occlusion and lighting off, the governor off (Q-486)";
 /// The note when the running tier was switched before the load.
-const SWITCH_NOTE: &str = "the app started in another tier; Dv-5 switched to quest-balanced before the load's clock started";
+const SWITCH_NOTE: &str = "the app started in another tier; the run switched to quest-balanced before the load's clock started";
 
 /// Where the run is.
 enum Phase {
@@ -61,9 +132,9 @@ enum Phase {
     Load(Instant),
     /// Uploaded; waiting until the device shows the setup.
     Reach(Instant),
-    /// Reached; settling.
+    /// Reached, or moved to the next distance; settling.
     Settle(Instant),
-    /// Warm-up frames at camera 0, τ₀.
+    /// Warm-up frames at the hold's pose, τ₀.
     Warm(u32),
     /// Playing since the instant, this many frames so far.
     Play(Instant, u32),
@@ -71,9 +142,12 @@ enum Phase {
     Restore(Instant, Result<(), String>),
 }
 
-/// A Dv-5 run.
+/// A run.
 #[derive(Resource)]
-pub(super) struct Dv5 {
+pub(super) struct PlayRun {
+    plan: Plan,
+    /// The current one of the plan's holds.
+    hold: usize,
     out: PathBuf,
     headset: Option<String>,
     path: PathBuf,
@@ -92,21 +166,10 @@ pub(super) struct Dv5 {
     past: u32,
     play: Play,
     observed: Observed,
+    measured: Measured,
 }
 
-/// The setup: passthrough and occlusion on, lighting off, the runtime's rate (§3.4).
-fn setup() -> Setup {
-    Setup {
-        tier: TIER,
-        sort: None,
-        refresh_hz: None,
-        occlusion: true,
-        lighting: "off",
-        view: View::Orbit,
-    }
-}
-
-pub(super) fn on_event(event: On<SplatEvent>, run: Option<ResMut<Dv5>>) {
+pub(super) fn on_event(event: On<SplatEvent>, run: Option<ResMut<PlayRun>>) {
     let Some(mut r) = run else { return };
     match event.event() {
         SplatEvent::Uploaded { entity, .. } if Some(*entity) == r.instance => r.uploaded = true,
@@ -117,13 +180,27 @@ pub(super) fn on_event(event: On<SplatEvent>, run: Option<ResMut<Dv5>>) {
     }
 }
 
-/// Starts Dv-5 on the model at `path`: reads its figures (outside the load's span),
+/// Starts `plan` on the model at `path`: reads its figures (outside the load's span),
 /// applies the setup's settings and tier.
-pub(super) fn start(world: &mut World, out: PathBuf, headset: Option<String>, path: PathBuf) {
+pub(super) fn start(
+    world: &mut World,
+    plan: Plan,
+    out: PathBuf,
+    headset: Option<String>,
+    path: PathBuf,
+) {
     let model = match open_model(&path) {
         Ok(m) => m,
         Err(e) => return finish(world, Err(format!("{}: {}: {e}", e.code(), path.display()))),
     };
+    if plan.on_clip() && !matches!(model.kind, ModelKind::Clip { .. }) {
+        let e = format!(
+            "E-FILE-FORMAT: {}: {} is not a skinned clip",
+            plan.name,
+            path.display()
+        );
+        return finish(world, Err(e));
+    }
     let file_bytes = match std::fs::metadata(&path) {
         Ok(m) => m.len(),
         Err(e) => return finish(world, Err(format!("E-IO: {}: {e}", path.display()))),
@@ -144,7 +221,7 @@ pub(super) fn start(world: &mut World, out: PathBuf, headset: Option<String>, pa
         prepared.tau.1,
     )[0]
     .0;
-    let s = setup();
+    let s = plan.setup();
     let saved = world
         .get_resource::<SettingsRes>()
         .map(|s| s.0.clone())
@@ -168,14 +245,17 @@ pub(super) fn start(world: &mut World, out: PathBuf, headset: Option<String>, pa
         t.sort_mode = tier.sort_mode;
     }
     info!(
-        "session bench {NAME}: {} rows, {file_bytes} bytes from {}, span [{}, {}]{}",
+        "session bench {}: {} rows, {file_bytes} bytes from {}, span [{}, {}]{}",
+        plan.name,
         prepared.n,
         path.display(),
         prepared.tau.0,
         prepared.tau.1,
         if switched { ", tier switched" } else { "" }
     );
-    let r = Dv5 {
+    let r = PlayRun {
+        plan,
+        hold: 0,
         out,
         headset,
         path,
@@ -193,6 +273,7 @@ pub(super) fn start(world: &mut World, out: PathBuf, headset: Option<String>, pa
         past: 0,
         play: Play::default(),
         observed: Observed::default(),
+        measured: Measured::default(),
     };
     world.insert_resource(r);
 }
@@ -201,7 +282,7 @@ pub(super) fn start(world: &mut World, out: PathBuf, headset: Option<String>, pa
 /// begins at the read, Q-439).
 fn begin_load(world: &mut World) -> Phase {
     let started = Instant::now();
-    let path = world.resource::<Dv5>().path.clone();
+    let path = world.resource::<PlayRun>().path.clone();
     let bytes = match std::fs::read(&path) {
         Ok(b) => b,
         Err(e) => {
@@ -209,47 +290,52 @@ fn begin_load(world: &mut World) -> Phase {
             return take_phase(world);
         }
     };
-    let tau0 = world.resource::<Dv5>().model.tau.0;
+    let tau0 = world.resource::<PlayRun>().model.tau.0;
     let e = spawn(world, bytes, tau0);
-    world.resource_mut::<Dv5>().instance = Some(e);
+    world.resource_mut::<PlayRun>().instance = Some(e);
     Phase::Load(started)
 }
 
 fn take_phase(world: &mut World) -> Phase {
-    std::mem::replace(&mut world.resource_mut::<Dv5>().phase, Phase::Warm(0))
+    std::mem::replace(&mut world.resource_mut::<PlayRun>().phase, Phase::Warm(0))
 }
 
 /// Restores the settings the run changed, then waits for their save.
 fn restore(world: &mut World, result: Result<(), String>) {
-    let saved = world.resource::<Dv5>().saved.clone();
+    let saved = world.resource::<PlayRun>().saved.clone();
     if let Some(mut settings) = world.get_resource_mut::<SettingsRes>() {
         settings.0.environment = saved.environment;
         settings.0.xr.refresh_rate = saved.xr.refresh_rate;
     }
-    world.resource_mut::<Dv5>().phase = Phase::Restore(Instant::now(), result);
+    world.resource_mut::<PlayRun>().phase = Phase::Restore(Instant::now(), result);
 }
 
 /// Advances the run a frame.
 pub(super) fn step(world: &mut World) {
-    if let Some(e) = world.resource_mut::<Dv5>().failed.take() {
+    if let Some(e) = world.resource_mut::<PlayRun>().failed.take() {
         return restore(world, Err(format!("the model failed to load: {e}")));
     }
-    let (instance, camera, tau) = {
-        let r = world.resource::<Dv5>();
+    let (plan, instance, tau) = {
+        let r = world.resource::<PlayRun>();
         let tau = match r.phase {
             Phase::Play(since, _) => {
                 play_tau(r.model.tau.0, r.model.tau.1, since.elapsed().as_secs_f64())
             }
             _ => r.model.tau.0,
         };
-        (r.instance, r.camera, tau)
+        (r.plan, r.instance, tau)
     };
-    if let Some(e) = instance {
-        pose_instance(world, e, camera, tau);
+    if let (Some(e), Some(head)) = (instance, head(world)) {
+        let r = world.resource::<PlayRun>();
+        let pose = match plan.holds[r.hold] {
+            Hold::Orbit => transplant(head, r.camera),
+            Hold::Ahead(distance) => ahead(head, &r.model.bounds, distance as f32),
+        };
+        place(world, e, pose, tau);
     }
     let block = world.get_resource::<SplatStats>().and_then(|s| s.0);
     let fresh = {
-        let mut r = world.resource_mut::<Dv5>();
+        let mut r = world.resource_mut::<PlayRun>();
         let fresh = block.filter(|b| r.last_block != Some(*b));
         if fresh.is_some() {
             r.last_block = block;
@@ -264,10 +350,10 @@ pub(super) fn step(world: &mut World) {
         Phase::Ready(since) if since.elapsed() >= SETTLE => begin_load(world),
         Phase::Ready(since) => Phase::Ready(since),
         Phase::Load(started) => {
-            if world.resource::<Dv5>().uploaded {
+            if world.resource::<PlayRun>().uploaded {
                 let load_s = started.elapsed().as_secs_f64();
-                world.resource_mut::<Dv5>().load_s = load_s;
-                info!("session bench {NAME}: loaded in {load_s:.3} s");
+                world.resource_mut::<PlayRun>().load_s = load_s;
+                info!("session bench {}: loaded in {load_s:.3} s", plan.name);
                 Phase::Reach(Instant::now())
             } else if started.elapsed() > LOAD_TIMEOUT {
                 let e = format!(
@@ -281,7 +367,7 @@ pub(super) fn step(world: &mut World) {
         }
         Phase::Reach(since) => {
             let heads = head(world).is_some();
-            match reached(world, &setup()) {
+            match reached(world, &plan.setup()) {
                 Ok(()) if heads => Phase::Settle(Instant::now()),
                 result if since.elapsed() > REACH_TIMEOUT => {
                     let reason = match result {
@@ -300,13 +386,13 @@ pub(super) fn step(world: &mut World) {
         Phase::Play(since, frames) => return play_frame(world, since, frames, fresh),
         Phase::Restore(since, result) => {
             if since.elapsed() >= SAVE_WAIT {
-                world.remove_resource::<Dv5>();
+                world.remove_resource::<PlayRun>();
                 return finish(world, result);
             }
             Phase::Restore(since, result)
         }
     };
-    world.resource_mut::<Dv5>().phase = next;
+    world.resource_mut::<PlayRun>().phase = next;
 }
 
 /// One frame of the play: its block kept, the end after the span and the lag.
@@ -320,7 +406,7 @@ fn play_frame(world: &mut World, since: Instant, frames: u32, fresh: Option<Fram
         .map(|d| (d.refresh_hz, [d.swapchain.x, d.swapchain.y]));
     let elapsed = since.elapsed().as_secs_f64();
     let frames = frames + 1;
-    let mut r = world.resource_mut::<Dv5>();
+    let mut r = world.resource_mut::<PlayRun>();
     let span = r.model.tau.1 - r.model.tau.0;
     if let Some(b) = fresh
         && frames > LAG_FRAMES
@@ -348,10 +434,20 @@ fn play_frame(world: &mut World, since: Instant, frames: u32, fresh: Option<Fram
     if elapsed >= span {
         r.past += 1;
     }
-    let past = r.past;
+    let (past, plan) = (r.past, r.plan);
     let has_blocks = !r.play.gpu_ms.is_empty();
     if past > LAG_FRAMES && has_blocks {
         r.play.play_s = elapsed;
+        conclude_hold(world);
+        let mut r = world.resource_mut::<PlayRun>();
+        r.hold += 1;
+        if r.hold < plan.holds.len() {
+            r.past = 0;
+            r.play = Play::default();
+            r.observed = Observed::default();
+            r.phase = Phase::Settle(Instant::now());
+            return;
+        }
         let result = write_run(world);
         return restore(world, result);
     }
@@ -365,54 +461,96 @@ fn play_frame(world: &mut World, since: Instant, frames: u32, fresh: Option<Fram
     r.phase = Phase::Play(since, frames);
 }
 
-/// Writes the run's file; the error's text otherwise.
-fn write_run(world: &mut World) -> Result<(), String> {
-    let gpu = adapter(world);
-    let r = world.resource::<Dv5>();
-    let base = setup_json(&r.model, &setup());
-    let json = with(
-        &with(
-            &with(&base, "orbit_camera", Json::Num(0.0)),
-            "speed",
-            Json::Num(1.0),
-        ),
-        "span_s",
-        Json::Num(r.model.tau.1 - r.model.tau.0),
-    );
-    let mut m = Measured::default();
-    conclude_dv5(&mut m, &json, &r.play, &r.observed, r.load_s, r.file_bytes);
-    m.notes.push(NOTE);
-    m.notes.push(LOAD_NOTE);
-    if r.switched {
-        m.notes.push(SWITCH_NOTE);
-    }
-    let worst = |id: &str| {
-        m.budgets.iter().find(|b| b.id == id).map_or_else(
-            || "not judged".to_owned(),
-            |b| {
-                format!(
-                    "{:.3} (limit {}, {})",
-                    b.value,
-                    b.limit,
-                    if b.pass() { "met" } else { "missed" }
-                )
-            },
-        )
+/// Records the figures and budgets of the play that just ended, and logs them.
+fn conclude_hold(world: &mut World) {
+    let mut r = world.resource_mut::<PlayRun>();
+    let r = &mut *r;
+    let mut setup = setup_json(&r.model, &r.plan.setup());
+    let tau = r.model.tau;
+    let budgets = r.measured.budgets.len();
+    let end = |setup: &Json| {
+        let speed = with(setup, "speed", Json::Num(1.0));
+        with(&speed, "span_s", Json::Num(tau.1 - tau.0))
     };
-    let summary = format!(
-        "session bench {NAME}: {} blocks over {} frames in {:.2} s; P-1 {}; P-3 {}; P-4 {}",
+    match r.plan.holds[r.hold] {
+        Hold::Orbit => {
+            let setup = end(&with(&setup, "orbit_camera", Json::Num(0.0)));
+            let (m, load) = (&mut r.measured, r.load_s);
+            conclude_dv5(m, &setup, &r.play, &r.observed, load, r.file_bytes);
+        }
+        Hold::Ahead(distance) => {
+            if let Json::Obj(members) = &mut setup {
+                // Held ahead, not on the orbit.
+                members.retain(|(key, _)| key != "view");
+            }
+            let fit = with(&setup, "fit_m", Json::Num(1.0));
+            let setup = end(&with(&fit, "distance_m", Json::Num(distance)));
+            let judged = r.plan.name == "Dv-15";
+            conclude_clip(&mut r.measured, &setup, &r.play, &r.observed, judged);
+        }
+    }
+    let judged = &r.measured.budgets[budgets..];
+    let mut summary = format!(
+        "session bench {}: {:?}: {} blocks over {} frames in {:.2} s; f_gpu max {:.3} ms",
+        r.plan.name,
+        r.plan.holds[r.hold],
         r.play.gpu_ms.len(),
         r.play.frames,
         r.play.play_s,
-        worst("P-1"),
-        worst("P-3"),
-        worst("P-4"),
+        r.play.gpu_ms.iter().copied().fold(0.0, f64::max),
     );
-    if m.budgets.iter().all(|b| b.pass()) {
+    for b in judged {
+        let met = if b.pass() { "met" } else { "missed" };
+        summary.push_str(&format!(
+            "; {} {:.3} (limit {}, {met})",
+            b.id, b.value, b.limit
+        ));
+    }
+    if judged.iter().all(|b| b.pass()) {
         info!("{summary}");
     } else {
         warn!("{summary}");
     }
+}
+
+/// Writes the run's file; the error's text otherwise.
+fn write_run(world: &mut World) -> Result<(), String> {
+    let gpu = adapter(world);
+    let mut r = world.resource_mut::<PlayRun>();
+    let r = &mut *r;
+    let m = &mut r.measured;
+    if r.plan.on_clip() {
+        m.notes.push(CLIP_NOTE);
+    } else {
+        m.notes.extend([NOTE, LOAD_NOTE]);
+    }
+    if r.switched {
+        m.notes.push(SWITCH_NOTE);
+    }
     let notes = m.notes.iter().map(|n| (*n).to_owned()).collect();
-    write(NAME, &r.out, &gpu, &m, notes, r.headset.as_deref())
+    write(r.plan.name, &r.out, &gpu, m, notes, r.headset.as_deref())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// §3.4 Dv-15 and Dv-5, §3.5 B-10: a clip runs with occlusion off (P-6), at 2 m for
+    /// Dv-15 and at 2 m and 0.5 m for B-10; Dv-5 keeps occlusion on and orbit camera 0.
+    #[test]
+    fn the_runs_that_play_a_model_hold_it_where_their_rows_say() {
+        let plan = |name| Plan::named(name).expect(name);
+        assert_eq!(plan("Dv-15").holds, [Hold::Ahead(2.0)]);
+        assert_eq!(plan("B-10").holds, [Hold::Ahead(2.0), Hold::Ahead(0.5)]);
+        assert_eq!(plan("Dv-5").holds, [Hold::Orbit]);
+        for (name, occlusion) in [("Dv-15", false), ("B-10", false), ("Dv-5", true)] {
+            let s = plan(name).setup();
+            assert_eq!(
+                (s.tier, s.occlusion),
+                ("quest-balanced", occlusion),
+                "{name}"
+            );
+        }
+        assert_eq!(Plan::named("B-2"), None);
+    }
 }

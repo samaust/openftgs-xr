@@ -325,8 +325,9 @@ fn cmd_bench_in(
     baselines: &Path,
 ) -> Result<BenchReport, HeadlessError> {
     // Q-435: the session benchmarks run on the headset, in the XR session.
+    // Q-486: so does B-10.
     let session =
-        matches!(name, "B-2" | "B-7" | "B-8") || (name == "B-9" && on.headset().is_some());
+        matches!(name, "B-2" | "B-7" | "B-8" | "B-10") || (name == "B-9" && on.headset().is_some());
     if session {
         let test = format!("dv_{}_", name.to_lowercase().replace('-', ""));
         return Err(HeadlessError::Input(format!(

@@ -32,9 +32,9 @@ pub(crate) const TIERS: [&str; 5] = [
 ];
 
 /// The benchmarks the desktop runs (§3.5, Q-103).
-// Q-435: B-2, B-7 and B-8 so that `cmd_bench` names their `dv` test.
-const BENCHMARKS: [&str; 9] = [
-    "B-1", "B-2", "B-3", "B-4", "B-5", "B-6", "B-7", "B-8", "B-9",
+// Q-435, Q-486: B-2, B-7, B-8 and B-10 so that `cmd_bench` names their `dv` test.
+const BENCHMARKS: [&str; 10] = [
+    "B-1", "B-2", "B-3", "B-4", "B-5", "B-6", "B-7", "B-8", "B-9", "B-10",
 ];
 
 /// The exit code of a run whose budgets regressed against the baseline (Q-67).

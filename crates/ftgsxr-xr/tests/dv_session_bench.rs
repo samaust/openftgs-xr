@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! The session benchmarks on the headset (§3.5 B-2, B-7, B-8, B-9; `dv` lane; Q-406,
-//! Q-407, Q-432 to Q-435): the driver pushes the model, grants the permissions
+//! The session benchmarks on the headset (§3.5 B-2, B-7, B-8, B-9, B-10; `dv` lane; Q-406,
+//! Q-407, Q-432 to Q-435, Q-486): the driver pushes the model, grants the permissions
 //! the setups need (occlusion's USE\_SCENE, the lighting modes' cameras) so no dialog
 //! waits for a person, launches the app with the benchmark in `ftgsxr-bench`, the
 //! fingerprint in `ftgsxr-bench-headset` and the model's name in `ftgsxr-bench-model`,
@@ -10,7 +10,8 @@
 //! (run with `--nocapture`); a budget the Quest misses is printed, not failed, and no
 //! baseline is written (Q-406: after the owner's review). Android's GPU debug layers stay
 //! off, since the runs time the GPU (Q-418). Prerequisites: `dv_support`'s, and
-//! `$OPENFTGS_DATASETS/xr-fixtures/kitchen_1m.safetensors` (the budget model, Q-410).
+//! `$OPENFTGS_DATASETS/xr-fixtures/kitchen_1m.safetensors` (the budget model, Q-410); B-10
+//! and Dv-15 write their own skinned clip.
 
 use crate::dv_support;
 
@@ -20,7 +21,7 @@ use std::time::Duration;
 use dv_support::{
     apk, bench_line, clear, device, getprop, install, launch_session_bench, pm, pull, push, stop,
 };
-use ftgsxr_core::write_exchange;
+use ftgsxr_core::{write_clip, write_exchange};
 use serde_json::Value;
 
 /// The permissions of §2.5's manifest the setups use: depth occlusion (Appendix E.1) and
@@ -382,6 +383,120 @@ fn dv_dv5_budgets_p1_p3_p4_on_the_budget_model() {
         })
         .collect();
     assert!(missed.is_empty(), "Dv-5 missed: {}", missed.join("; "));
+}
+
+/// Writes the synthetic skinned clip of `n` Gaussians (Q-486), hands its path to `run`
+/// and removes it.
+fn with_clip<T>(n: usize, run: impl FnOnce(&std::path::Path) -> T) -> T {
+    let dir = std::env::temp_dir().join(format!("ftgsxr-dv-clip-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a temporary directory");
+    let path = dir.join(CLIP);
+    let bytes = write_clip(&dv_support::two_figures(n)).expect("the clip is written");
+    std::fs::write(&path, bytes).expect("the clip is written");
+    let result = run(&path);
+    std::fs::remove_dir_all(&dir).ok();
+    result
+}
+
+/// The synthetic clip's file name, pushed under it.
+const CLIP: &str = "two-figures.safetensors";
+
+/// P-6's Gaussian count (§1.12), which the owner sets from B-10's first measurement.
+const P6_GAUSSIANS: usize = 100_000;
+
+/// B-10's Gaussian counts, 60,000 to 260,000 (§3.5, Q-486).
+const B10_COUNTS: [usize; 6] = [60_000, 100_000, 140_000, 180_000, 220_000, 260_000];
+
+/// Checks a clip run's setup: §1.12 P-6's, fitted to 1 m and seen from `distance` metres.
+fn check_clip_setup(setup: &Value, n: usize, distance: f64) {
+    assert_eq!(setup["n"].as_f64(), Some(n as f64), "{setup}");
+    assert_eq!(setup["tier"], "quest-balanced", "{setup}");
+    assert_eq!(setup["occlusion"], false, "{setup}");
+    assert_eq!(setup["fit_m"], 1, "{setup}");
+    assert_eq!(setup["distance_m"].as_f64(), Some(distance), "{setup}");
+}
+
+#[test]
+#[ignore = "dv"]
+fn dv_b10_writes_a_skinned_clips_frame_time_by_its_gaussians() {
+    // §3.5 B-10: the frame time of a skinned clip of 60,000 to 260,000 Gaussians at 2 m and
+    // 0.5 m; reported, not judged. The table is for the PRD: the owner sets P-6's count
+    // from it.
+    let mut table = String::from(
+        "| Gaussians | distance | f_gpu max | f_gpu median | sort median | blocks |\n\
+         |---|---|---|---|---|---|\n",
+    );
+    for n in B10_COUNTS {
+        let (file, text) = with_clip(n, |clip| {
+            run_unjudged("B-10", clip, CLIP, Duration::from_secs(10 * 60))
+        });
+        dv_support::keep(&format!("B-10.{n}.json"), &text);
+        print(&file);
+        assert!(file["budgets"].as_array().is_some_and(Vec::is_empty));
+        let maxima = per_setup(&file, "frame_gpu_ms_max");
+        assert_eq!(maxima.len(), 2, "one result at each distance");
+        for (k, distance) in [2.0, 0.5].into_iter().enumerate() {
+            check_clip_setup(&maxima[k]["setup"], n, distance);
+            let value = |measure| per_setup(&file, measure)[k]["value"].as_f64();
+            let value = |measure| value(measure).unwrap_or_else(|| panic!("{measure}"));
+            table.push_str(&format!(
+                "| {n} | {distance} m | {:.2} ms | {:.2} ms | {:.2} ms | {} |\n",
+                value("frame_gpu_ms_max"),
+                value("frame_gpu_ms_median"),
+                value("frame_sort_ms_median"),
+                value("blocks"),
+            ));
+        }
+    }
+    println!("{table}");
+}
+
+#[test]
+#[ignore = "dv"]
+fn dv_dv15_budgets_p6_on_a_skinned_clip() {
+    // §3.4 Dv-15, §1.12 P-6: one skinned clip of P-6's Gaussians in all its objects, fitted
+    // to 1 m and seen from 2 m in quest-balanced with occlusion off, played over its span:
+    // every block's GPU time ≤ 12.4 ms. As Dv-5's, a miss fails.
+    let timeout = Duration::from_secs(10 * 60);
+    let file = with_clip(P6_GAUSSIANS, |clip| run("Dv-15", clip, CLIP, timeout));
+    print(&file);
+    let maxima = per_setup(&file, "frame_gpu_ms_max");
+    assert_eq!(maxima.len(), 1);
+    check_clip_setup(&maxima[0]["setup"], P6_GAUSSIANS, 2.0);
+    let value = |measure| per_setup(&file, measure)[0]["value"].as_f64();
+    assert_eq!(value("overflow_blocks"), Some(0.0), "P-6 can be judged");
+    assert!(value("play_s") >= maxima[0]["setup"]["span_s"].as_f64());
+    let budgets = file["budgets"].as_array().expect("budgets");
+    assert_eq!(budgets.len(), 1, "P-6 alone");
+    let p6 = &budgets[0];
+    assert_eq!(p6["id"], "P-6");
+    assert_eq!(p6["limit"], 12.4);
+    assert_eq!(p6["pass"], true, "Dv-15 missed: {} ms > 12.4", p6["value"]);
+}
+
+#[test]
+fn the_synthetic_clip_is_one_the_player_reads() {
+    // Q-486: the clip B-10 and Dv-15 push holds the counts asked for in two objects,
+    // reads back by §1.2's rules, moves, and covers its figures alike at every count.
+    let written = |n: usize| {
+        let bytes = write_clip(&dv_support::two_figures(n)).expect("written");
+        ftgsxr_core::read_clip(&bytes).expect("read")
+    };
+    let clip = written(3_001);
+    let skin = clip.skin.as_ref().expect("a skin");
+    let gaussians: Vec<u32> = skin.objects.iter().map(|o| o.gaussians).collect();
+    assert_eq!(gaussians, [1_501, 1_500]);
+    assert_eq!((skin.frames, skin.center.len()), (80, 20));
+    // Two figures 1.7 m tall, 0.6 m apart, standing on the ground.
+    let size = clip.content_bounds().max - clip.content_bounds().min;
+    assert!((1.5..2.1).contains(&size.y), "{size}");
+    assert!((1.0..1.7).contains(&size.x), "{size}");
+    // A frame's bones differ from the first's (the motion isn't a still).
+    assert_ne!(skin.position[..20], skin.position[20 * 20..21 * 20]);
+    // σ² n, the area the discs cover, is the same at four times the count.
+    let area = |m: &ftgsxr_core::Model| m.scale[0][0].powi(2) * m.scale.len() as f32;
+    let (few, many) = (area(&clip), area(&written(12_004)));
+    assert!((few / many - 1.0).abs() < 1e-3, "{few} {many}");
 }
 
 /// #622's 3,000,000-row `kitchen` model, the sweep's source (Q-441).

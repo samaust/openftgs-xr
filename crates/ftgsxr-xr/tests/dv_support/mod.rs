@@ -14,6 +14,10 @@
 
 #![allow(dead_code)]
 
+mod clip;
+
+pub use clip::two_figures;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
