@@ -30,6 +30,8 @@ pub enum EntryKind {
     Checkpoint,
     /// A PLY snapshot (§1.2, D-41).
     Ply,
+    /// A skinned clip `ftgsxr-clip` (§1.2, D-59).
+    Clip,
     /// None of the above: `classify_name`'s answer for any other name (Q-36).
     Other,
 }
@@ -106,8 +108,8 @@ pub fn parse_html_listing(body: &str, base: &Url) -> Result<Vec<Entry>, IoError>
 }
 
 /// Lists a local directory one level deep (§1.5): the `*.safetensors` files whose header
-/// says `format` `ftgs-if` (`Exchange`; the rest of the header is left to `info` and
-/// loading, so a broken `ftgs-if` file is listed), the directories whose `manifest.json`
+/// says `format` `ftgs-if` (`Exchange`) or `ftgsxr-clip` (`Clip`; the rest of the header is
+/// left to `info` and loading, so a broken file of either is listed), the directories whose `manifest.json`
 /// has `format` `ftgs-checkpoint` (`Checkpoint`) and the `*.ply` files (`Ply`), sorted by
 /// file name, dot-names skipped. `location` is the entry's path, `size` the file's size (a
 /// checkpoint's `manifest.json` and `params.safetensors` together). An entry that cannot be
@@ -119,8 +121,10 @@ pub fn list_dir(path: &Path) -> Result<Vec<Entry>, IoError> {
 
 /// The kind a name says: a trailing `/` is a directory, a `.safetensors` suffix an exchange
 /// model, a `.ply` suffix a PLY snapshot (ASCII case ignored), anything else `Other`. A
-/// name never says `Checkpoint`: only an index or a manifest does (Q-36).
-// Q-36
+/// name never says `Checkpoint`: only an index or a manifest does (Q-36). Nor does it say
+/// `Clip`, which has an exchange model's suffix: only an index or the file's header does
+/// (Q-477).
+// Q-36, Q-477
 pub fn classify_name(name: &str) -> EntryKind {
     if name.ends_with('/') {
         EntryKind::Dir
@@ -133,7 +137,7 @@ pub fn classify_name(name: &str) -> EntryKind {
     }
 }
 
-/// An exchange model's suffix.
+/// An exchange model's suffix, and a skinned clip's.
 const SAFETENSORS: &str = ".safetensors";
 /// A PLY snapshot's suffix.
 const PLY: &str = ".ply";
@@ -148,7 +152,7 @@ fn has_suffix(name: &str, suffix: &str) -> bool {
 /// without its suffix, a directory's without its trailing `/` (§1.5's file stem).
 fn stem(name: &str, kind: EntryKind) -> &str {
     match kind {
-        EntryKind::Exchange => &name[..name.len() - SAFETENSORS.len()],
+        EntryKind::Exchange | EntryKind::Clip => &name[..name.len() - SAFETENSORS.len()],
         EntryKind::Ply => &name[..name.len() - PLY.len()],
         _ => name.strip_suffix('/').unwrap_or(name),
     }

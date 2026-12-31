@@ -565,7 +565,7 @@ fn sums_digest(sums: &str, file: &str) -> Option<String> {
 
 /// Refuses an entry of a kind `info` has no header-only read for (Q-33, Q-47).
 fn header_only(entry: &Entry) -> Result<(), IoError> {
-    if entry.kind == EntryKind::Exchange {
+    if matches!(entry.kind, EntryKind::Exchange | EntryKind::Clip) {
         Ok(())
     } else {
         Err(unsupported(&format!(
@@ -578,7 +578,7 @@ fn header_only(entry: &Entry) -> Result<(), IoError> {
 /// Refuses an entry that is not a model: a plain directory or another file.
 fn fetchable(entry: &Entry) -> Result<(), IoError> {
     match entry.kind {
-        EntryKind::Exchange | EntryKind::Ply | EntryKind::Checkpoint => Ok(()),
+        EntryKind::Exchange | EntryKind::Ply | EntryKind::Checkpoint | EntryKind::Clip => Ok(()),
         EntryKind::Dir | EntryKind::Other => Err(invalid(format!(
             "{}: a {:?} entry is not a model file",
             entry.location, entry.kind

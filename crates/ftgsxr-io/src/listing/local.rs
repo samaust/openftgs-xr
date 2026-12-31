@@ -18,6 +18,8 @@ const MANIFEST: &str = "manifest.json";
 const PARAMS: &str = "params.safetensors";
 /// The exchange model's `format` (§1.2).
 const EXCHANGE_FORMAT: &str = "ftgs-if";
+/// The skinned clip's `format` (§1.2).
+const CLIP_FORMAT: &str = "ftgsxr-clip";
 /// The checkpoint's `format`.
 const CHECKPOINT_FORMAT: &str = "ftgs-checkpoint";
 /// The largest safetensors header read (`checked_header_len`): the `safetensors` crate's own limit (source log 39).
@@ -54,8 +56,8 @@ pub(super) fn list(path: &Path) -> Result<Vec<Entry>, IoError> {
             checkpoint_size(&full).map(|size| (EntryKind::Checkpoint, size))
         } else {
             match classify_name(&file_name) {
-                EntryKind::Exchange if is_exchange(&full, meta.len()) => {
-                    Some((EntryKind::Exchange, meta.len()))
+                EntryKind::Exchange => {
+                    safetensors_kind(&full, meta.len()).map(|kind| (kind, meta.len()))
                 }
                 EntryKind::Ply => Some((EntryKind::Ply, meta.len())),
                 _ => None,
@@ -99,28 +101,24 @@ pub(crate) fn checked_header_len(
     Ok(n)
 }
 
-/// Whether the safetensors file `path` of `len` bytes says `ftgs-if`: its 8-byte prefix
-/// reads, its header length passes `checked_header_len`, the header reads and parses as
-/// JSON, and its `__metadata__.format` is `ftgs-if` (§1.5). Nothing else in the header is
-/// checked: `info` and loading report a broken file with its E-FILE code (Q-38).
+/// The kind the safetensors file `path` of `len` bytes says: its 8-byte prefix reads, its
+/// header length passes `checked_header_len`, the header reads and parses as JSON, and its
+/// `__metadata__.format` is `ftgs-if` or `ftgsxr-clip` (§1.5); `None` for any other file.
+/// Nothing else in the header is checked: `info` and loading report a broken file with its
+/// E-FILE code (Q-38).
 // Q-38
-fn is_exchange(path: &Path, len: u64) -> bool {
-    let Some(header) = File::open(path)
-        .ok()
-        .and_then(|mut file| read_header(&mut file, len).ok())
-    else {
-        return false;
-    };
-    serde_json::from_slice::<Value>(&header).is_ok_and(|header| {
-        header
-            .get("__metadata__")
-            .and_then(|meta| meta.get("format"))
-            .and_then(Value::as_str)
-            == Some(EXCHANGE_FORMAT)
-    })
+fn safetensors_kind(path: &Path, len: u64) -> Option<EntryKind> {
+    let mut file = File::open(path).ok()?;
+    let header = read_header(&mut file, len).ok()?;
+    let header: Value = serde_json::from_slice(&header).ok()?;
+    match header.get("__metadata__")?.get("format")?.as_str()? {
+        EXCHANGE_FORMAT => Some(EntryKind::Exchange),
+        CLIP_FORMAT => Some(EntryKind::Clip),
+        _ => None,
+    }
 }
 
-/// The header-only information of the exchange model `reader` starts, a file of `len`
+/// The header-only information of the safetensors model `reader` starts, a file of `len`
 /// bytes: its 8-byte prefix, then the header alone, read and given to `read_info` (§1.5,
 /// Q-33); nothing past the header is read. A header longer than the file or than
 /// `MAX_HEADER` is E-FILE-FORMAT, a failed read E-IO.

@@ -198,13 +198,15 @@ fn tree_clause(platform: &PlatformRes, tree: &str) -> Result<String, String> {
     let is_model = |k: EntryKind| {
         matches!(
             k,
-            EntryKind::Exchange | EntryKind::Ply | EntryKind::Checkpoint
+            EntryKind::Exchange | EntryKind::Ply | EntryKind::Checkpoint | EntryKind::Clip
         )
     };
-    if let Some(file) = entries
-        .iter()
-        .find(|e| matches!(e.kind, EntryKind::Exchange | EntryKind::Ply))
-    {
+    if let Some(file) = entries.iter().find(|e| {
+        matches!(
+            e.kind,
+            EntryKind::Exchange | EntryKind::Clip | EntryKind::Ply
+        )
+    }) {
         let mut prefix = [0u8; 8];
         provider
             .open(&file.location)

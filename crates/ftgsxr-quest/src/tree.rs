@@ -105,7 +105,7 @@ fn checkpoint_size(children: &[Row]) -> Option<Option<u64>> {
 /// A file's name without the suffix its kind says (Q-36's stem, ASCII case ignored).
 fn stem(name: &str, kind: EntryKind) -> &str {
     let suffix = match kind {
-        EntryKind::Exchange => ".safetensors".len(),
+        EntryKind::Exchange | EntryKind::Clip => ".safetensors".len(),
         EntryKind::Ply => ".ply".len(),
         _ => 0,
     };

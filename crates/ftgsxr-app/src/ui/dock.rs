@@ -500,7 +500,7 @@ pub(crate) fn source_from_input(text: &str) -> Option<SourceSpec> {
 const SOURCE_HINT: &str = "https://… index or /path/to/folder";
 
 /// The kind filters' labels, in `UiState.filter_kinds` order (`kind_index`).
-const KINDS: [&str; 4] = ["ftgs-if", "checkpoint", "PLY", "folders"];
+const KINDS: [&str; 5] = ["ftgs-if", "clip", "checkpoint", "PLY", "folders"];
 
 /// The width a button labelled `text` takes in a row of `ui`, with the spacing after it.
 fn button_width(ui: &egui::Ui, text: &str) -> f32 {
@@ -516,9 +516,10 @@ fn button_width(ui: &egui::Ui, text: &str) -> f32 {
 fn kind_index(k: EntryKind) -> Option<usize> {
     match k {
         EntryKind::Exchange => Some(0),
-        EntryKind::Checkpoint => Some(1),
-        EntryKind::Ply => Some(2),
-        EntryKind::Dir => Some(3),
+        EntryKind::Clip => Some(1),
+        EntryKind::Checkpoint => Some(2),
+        EntryKind::Ply => Some(3),
+        EntryKind::Dir => Some(4),
         EntryKind::Other => None,
     }
 }

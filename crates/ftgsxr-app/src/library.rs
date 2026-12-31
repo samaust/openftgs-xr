@@ -577,8 +577,25 @@ fn kind_hint(kind: EntryKind) -> Option<ModelKind> {
     match kind {
         EntryKind::Exchange => Some(ModelKind::ExchangeFile),
         EntryKind::Ply => Some(ModelKind::Ply),
-        // A checkpoint travels by path (D-51); the bytes' variant decides.
+        // A checkpoint travels by path (D-51); the bytes' variant decides. A clip's bytes
+        // say so themselves (Q-477).
         _ => None,
+    }
+}
+
+/// Whether an entry of this kind has a header-only read (§1.5, Q-33).
+fn has_header(kind: EntryKind) -> bool {
+    matches!(kind, EntryKind::Exchange | EntryKind::Clip)
+}
+
+/// The entry's kind once its header has been read: a name or an index can't be trusted to
+/// tell a clip from an exchange model, the header can.
+// Q-477
+fn kind_read(entry: &mut Entry, info: &ModelInfo) {
+    match info.kind {
+        ModelKind::Clip { .. } => entry.kind = EntryKind::Clip,
+        ModelKind::ExchangeFile => entry.kind = EntryKind::Exchange,
+        ModelKind::Checkpoint { .. } | ModelKind::Ply => {}
     }
 }
 
@@ -968,7 +985,7 @@ fn entry_of<'a>(
 
 /// A listing's entries as library entries of `source`: `old`'s state kept for a location
 /// listed again, and its information, identity and thumbnail when the file did not change
-/// (§1.5 Refresh); a header read started for every `Exchange` entry without information.
+/// (§1.5 Refresh); a header read started for every `Exchange` or `Clip` entry without information.
 /// An HTTP source's entry kept with an ETag is checked against it in the background
 /// (`http`, the client when the source is HTTP; Q-230). Directories stay, to list on
 /// demand (D-31, Q-192).
@@ -982,7 +999,7 @@ fn fresh_entries(
     old: &[LibraryEntry],
 ) -> Vec<LibraryEntry> {
     let mut fresh = Vec::new();
-    for entry in entries {
+    for mut entry in entries {
         if entry.kind == EntryKind::Other {
             continue;
         }
@@ -1001,6 +1018,9 @@ fn fresh_entries(
             Some(o) if same => (o.info.clone(), o.identity.clone(), o.thumbnail.clone()),
             _ => (None, None, None),
         };
+        if let Some(info) = info.as_ref().filter(|_| has_header(entry.kind)) {
+            kind_read(&mut entry, info);
+        }
         let state = kept.map_or(EntryState::Listed, |o| o.state.clone());
         let key = (id, entry.location.clone());
         if info.is_none() {
@@ -1017,7 +1037,7 @@ fn fresh_entries(
                 .revalidations
                 .push((id, entry.location.clone(), task));
         }
-        if info.is_none() && entry.kind == EntryKind::Exchange {
+        if info.is_none() && has_header(entry.kind) {
             read_info(pending, id, model, http, &entry);
         }
         fresh.push(LibraryEntry {
@@ -1254,6 +1274,7 @@ fn poll_tasks(
         let key = (id, location.clone());
         match (result, etag) {
             (Ok(info), etag) => {
+                kind_read(&mut e.entry, &info);
                 e.info = Some(info);
                 match etag {
                     Some(etag) => pending.etags.insert(key, etag),
@@ -1309,7 +1330,7 @@ fn poll_tasks(
         e.identity = None;
         e.thumbnail = None;
         pending.etags.remove(&(id, location));
-        if e.entry.kind == EntryKind::Exchange {
+        if has_header(e.entry.kind) {
             let entry = e.entry.clone();
             let model = library.sources[source].1.clone();
             let http = http_client(&library.sources[source].0, &client);

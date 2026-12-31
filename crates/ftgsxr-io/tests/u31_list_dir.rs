@@ -106,6 +106,24 @@ fn u31_list_dir_one_level_with_kinds() {
     );
 }
 
+/// §1.5: a `.safetensors` file whose header says `ftgsxr-clip` is a clip, broken past its
+/// format or not (Q-38).
+#[test]
+fn u31_list_dir_lists_a_clip() {
+    let dir = fresh_dir("u31_list_dir_lists_a_clip");
+    let clip = fs::read(fixtures_dir().join("clip/two.safetensors")).unwrap();
+    fs::write(dir.join("two.safetensors"), &clip).unwrap();
+    fs::write(dir.join("cut.safetensors"), &clip[..clip.len() - 4]).unwrap();
+    let size = clip.len() as u64;
+    assert_eq!(
+        list_dir(&dir).unwrap(),
+        [
+            entry(&dir, "cut.safetensors", "cut", EntryKind::Clip, size - 4),
+            entry(&dir, "two.safetensors", "two", EntryKind::Clip, size),
+        ]
+    );
+}
+
 #[test]
 fn u31_list_dir_missing_directory_is_e_io() {
     let dir = fresh_dir("u31_list_dir_missing_directory_is_e_io").join("absent");
