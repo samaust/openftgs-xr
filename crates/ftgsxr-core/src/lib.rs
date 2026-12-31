@@ -49,7 +49,7 @@ pub use layout::{
 }; // Q-377: SH_BINDINGS, binding_row_cap
 pub use loader::{
     SAFETENSORS_PREFIX, checkpoint_dir, header_len, hex, open_model, read_checkpoint, read_clip,
-    read_exchange, read_info, read_ply, sha256, write_clip,
+    read_exchange, read_info, read_ply, read_safetensors, sha256, write_clip,
 };
 
 /// glam's types, re-exported from the workspace pin so every crate uses the engine's glam (§2.1, §2.3).

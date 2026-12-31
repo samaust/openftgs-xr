@@ -33,6 +33,38 @@ fn exchange_bytes_load_without_a_hint() {
     assert_eq!(a.content_bounds, model.content_bounds());
 }
 
+/// Q-477: the file's `format` picks the reader between an exchange model and a clip, with
+/// no hint and whichever of the two a hint says. Q-479: the asset gives the clip's objects,
+/// and none for another model.
+#[test]
+fn a_clip_and_an_exchange_file_load_whichever_the_hint_says() {
+    let read = |name: &str| std::fs::read(fixtures_dir().join(name)).unwrap();
+    let clip = open_model(&fixtures_dir().join("clip/two.safetensors")).unwrap();
+    let hints = [None, Some(ModelKind::ExchangeFile), Some(clip.kind)];
+    for hint in hints {
+        let bytes = ModelBytes::Owned(read("clip/two.safetensors"));
+        let a = load_splat_asset(&bytes, hint, &opts(), None).unwrap();
+        assert_eq!(a.info.kind, clip.kind);
+        assert_eq!(
+            (a.bounds, a.content_bounds),
+            (clip.bounds(), clip.content_bounds())
+        );
+        assert_eq!(a.identity, clip.identity);
+        assert_eq!(a.frame_step_s, 0.125);
+        let objects: Vec<_> = a
+            .objects()
+            .iter()
+            .map(|o| (o.name.as_str(), o.gaussians, o.bones))
+            .collect();
+        assert_eq!(objects, [("walker", 300, 3), ("ball", 100, 1)]);
+
+        let bytes = ModelBytes::Owned(read("probes/P1.safetensors"));
+        let a = load_splat_asset(&bytes, hint, &opts(), None).unwrap();
+        assert_eq!(a.info.kind, ModelKind::ExchangeFile);
+        assert!(a.objects().is_empty());
+    }
+}
+
 #[test]
 fn ply_bytes_load_without_a_hint() {
     let path = fixtures_dir().join("checkpoint/tiny.tau0.ply");

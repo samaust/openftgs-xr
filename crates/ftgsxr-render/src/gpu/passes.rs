@@ -1291,8 +1291,11 @@ fn draw_constants(draw: &ModelDraw) -> [u8; DRAW_CONSTANTS_BYTES] {
         } => (colormap, pixel_radius),
         RenderMode::Splats | RenderMode::Hidden => (Colormap::Dc, 0.0),
     };
+    // A clip's rows have no time center and no velocity (§1.4 stage 6).
+    let clip = draw.model.motion.is_some();
     let colormap: u32 = match colormap {
         Colormap::Dc => 0,
+        Colormap::TimeCenter | Colormap::Speed if clip => 0,
         Colormap::TimeCenter => 1,
         Colormap::Speed => 2,
         Colormap::Opacity => 3,

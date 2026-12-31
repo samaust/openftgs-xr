@@ -74,9 +74,7 @@ pub fn checkpoint_dir(path: &Path) -> Option<PathBuf> {
 /// Opens a model by its kind (§1.2): a directory holding `manifest.json` is a checkpoint
 /// (`read_checkpoint`), as is the path of a checkpoint's `manifest.json` (`checkpoint_dir`,
 /// Q-260), a file with a `.ply` suffix (any case) a PLY snapshot (`read_ply`), any other
-/// file a safetensors model, whose `format` picks the reader: `ftgsxr-clip` a skinned clip
-/// (`read_clip`), anything else an exchange model (`read_exchange`, which refuses another
-/// `format`). The file is read into memory, not
+/// file a safetensors model (`read_safetensors`). The file is read into memory, not
 /// memory-mapped: `ftgsxr-core` forbids `unsafe` (§2.6) and mapping a file is `unsafe`
 /// (D-50). A directory without `manifest.json` is E-FILE-FORMAT; a file that cannot be
 /// read is E-IO, its message naming the path.
@@ -101,10 +99,20 @@ pub fn open_model(path: &Path) -> Result<Model, CoreError> {
         .is_some_and(|e| e.eq_ignore_ascii_case("ply"));
     if is_ply {
         read_ply(&bytes)
-    } else if clip::is_clip(&bytes) {
-        read_clip(&bytes)
     } else {
-        read_exchange(&bytes)
+        read_safetensors(&bytes)
+    }
+}
+
+/// Reads a safetensors model by its `format` (§1.2): `ftgsxr-clip` is a skinned clip
+/// (`read_clip`), anything else an exchange model (`read_exchange`, which refuses another
+/// `format`).
+// Q-477
+pub fn read_safetensors(bytes: &[u8]) -> Result<Model, CoreError> {
+    if clip::is_clip(bytes) {
+        read_clip(bytes)
+    } else {
+        read_exchange(bytes)
     }
 }
 
