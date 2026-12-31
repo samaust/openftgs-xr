@@ -7,7 +7,7 @@ How `ftgsxr_render::gpu` runs the eight stages of §1.4's per-frame pipeline for
 | Stage | Call | Encoded as | Shader |
 | --- | --- | --- | --- |
 | 1 Prepare | `encode_prepare` | CPU work, uniform buffers made at mapping | none |
-| 2 Cull | `encode_prepare` | the "prepare" compute pass, one dispatch per instance and kind | `projection.wgsl` prepended to `cull.wgsl` (`cull_splats`, `cull_centers`) |
+| 2 Cull | `encode_prepare` | the "prepare" compute pass, one dispatch per instance and kind | `projection.wgsl` prepended to `cull.wgsl` (`cull_splats`, `cull_centers`; `cull_splats_clip`, `cull_centers_clip` for a skinned clip) |
 | 3 Size | `encode_prepare` | the same compute pass, one workgroup | `cull.wgsl` (`size`) |
 | 4 Sort | `encode_prepare` | a compute pass of its own, every dispatch indirect | `sort_count.wgsl`, `sort_scan.wgsl`, `sort_scatter.wgsl` |
 | 5 Draw splats | `encode_draw` | in the caller's render pass on the layer | `occlusion.wgsl` and `projection.wgsl` prepended to `splat.wgsl` |
@@ -29,7 +29,7 @@ One `FrameBuffers` set per view (per-view mode) holds, sized once per tier and c
 - **statistics**: the 80-byte block of stage 8 (§1.4, revision 13): the splat and center counts, the overflow flag, C and the count of primitives culled for a non-finite projection (E6) in words 0–4, the count of rows trimmed (E17, revision 45) in word 5, two pad words, then the six 64-bit timestamps from byte 32; and four staging buffers it is copied into (Q-81).
 - **draw constants**: one 64-byte block per instance, written by `encode_prepare` and kept for `encode_draw` (Q-87): E7's constants of the instance's model (D-39), the centers' colormap, ρ and scales (Q-92, Q-93), then E6's near and far planes, ε, Jacobian clamp margin and extent cap for the shared-center vertex stage (Q-400).
 
-Each `GpuModel` holds its structure-of-arrays buffers, its uniform block of E6 and E7 constants, its temporal index and the 99th percentile of its speeds (Q-93). The cull binds every field's buffer whole except the SH array's, which it binds as up to eight SH ranges of W words each, W·4 bytes being the device's largest storage binding rounded down to its storage offset alignment (at least 64 bytes); the uniform block carries W, and the slots a model doesn't need repeat its last range, so a model whose SH array fits one binding takes the same path (Q-377).
+Each `GpuModel` holds its structure-of-arrays buffers, its uniform block of E6 and E7 constants, its temporal index and the 99th percentile of its speeds (Q-93). The cull binds every field's buffer whole except the SH array's, which it binds as up to eight SH ranges of W words each, W·4 bytes being the device's largest storage binding rounded down to its storage offset alignment (at least 64 bytes); the uniform block carries W, and the slots a model doesn't need repeat its last range, so a model whose SH array fits one binding takes the same path (Q-377). A skinned clip adds a buffer of each row's bones and weights and has none for the time center, the velocity and the duration ("Skinned clips", below).
 
 ## Stage by stage
 
@@ -111,6 +111,19 @@ E13's environment depth reaches stage 5 through `encode_draw`'s `occlusion` argu
 **The density-map query.** `density_map_support` in `gpu` reads, through the same wgpu-hal `unsafe`, a Vulkan adapter's VK\_EXT\_fragment\_density\_map support into a `DensityMapSupport` (Q-461): whether the adapter offers the extension and its companions, whether the device enabled it, and the extension's features and properties, which `Display` writes under the specification's names for spike S-F1's line (Q-454). It returns `None` off Vulkan, and leaves the features and properties unread unless the instance and the physical device are Vulkan 1.1, since wgpu-hal may create a 1.0 instance. The structs it fills are restated `#[repr(C)]`, so the crate needs no `ash` dependency. `tests/density_map_support.rs` checks the extension's rules on the test machine's adapter.
 
 **R-12's tier.** No named tier can run R-12 (the conformance and desktop tiers have occlusion off, and the Quest tiers draw no splats before M-8), so R-12 renders with the conformance tier and `occlusion: true` (Q-347), its synthetic depth images written as an OpenXR projection writes them (Q-340), through the display test support's occlusion input.
+
+## Skinned clips (F-38)
+
+A skinned clip (§1.2, E19) differs from other models in stages 1 and 2 only; its records, sort, draws and statistics are the same.
+
+- **The bones at τ\_m.** The clip's motion stays in CPU memory (`GpuModel.motion`). Stage 1 interpolates it with `ftgsxr_core::bones_at` and writes one block per instance: each bone's rotation, its position with the rotated rest center already subtracted (so the shader never needs the centers) and its object's size factor. Two instances of one clip at different times thus share everything but that block.
+- **The second entry points.** `cull_splats_clip` and `cull_centers_clip` compute E19 where the others compute E1 and E2, then join them: E3's test and the trim (`kept`), the position's finiteness, E5's covariance from the turned rotation and scaled radii, and the projection (`splat`) are one code for both kinds. The dispatch picks the pipeline by whether the model has a motion. `cull_splats_clip` compiles on a thread of its own, as `cull_splats` does (Q-437).
+- **The bindings.** The clip's bones and weights take the time center's binding and the bones block the velocity's; the duration's is bound and not read. So both kinds share one bind group layout, and the stage stays within the storage buffers it had (§2.4).
+- **Every row, every frame.** A clip has no temporal index to narrow (E3): each frame visits all its rows, and none fades.
+- **Several objects** (D-64) are one draw. An object's bones are counted over the whole clip, so the shader never learns which object a row belongs to; its size factor comes with the bone. `SplatAsset::objects` gives the names and counts to the scene panel (Q-479), those of the file even after a reduction (Q-478).
+- **The debug views.** A clip's rows have no time center and no speed, so those two colormaps show its color (§1.4 stage 6).
+
+R-23 compares clip frames with openftgs's own renders of the same frames baked to exchange models, R-24 centers mode, and R-25 a clip of two objects with the two drawn as clips of their own.
 
 ## The layer's density map (D-58)
 
