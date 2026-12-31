@@ -14,10 +14,13 @@ use crate::types::{CoreError, Model, ModelKind, RenderConventions, TimeSpan};
 const MAX_HEADER: usize = 1 << 20;
 
 /// The properties every snapshot holds, besides the `f_rest_i` (§1.2).
-const NAMED: [&str; 17] = [
-    "x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1", "f_dc_2", "opacity", "scale_0", "scale_1",
-    "scale_2", "rot_0", "rot_1", "rot_2", "rot_3",
+const NAMED: [&str; 14] = [
+    "x", "y", "z", "f_dc_0", "f_dc_1", "f_dc_2", "opacity", "scale_0", "scale_1", "scale_2",
+    "rot_0", "rot_1", "rot_2", "rot_3",
 ];
+
+/// The normals, which a snapshot holds all three or none of (§1.2, D-41); never read.
+const NORMALS: [&str; 3] = ["nx", "ny", "nz"];
 
 /// The checked header: N, each property's column, the `f_rest` count, the producer.
 struct Header {
@@ -96,6 +99,7 @@ fn read_header(bytes: &[u8]) -> Result<Header, CoreError> {
     let mut rest = 0usize;
     for (column, name) in names.iter().enumerate() {
         let known = NAMED.contains(&name.as_str())
+            || NORMALS.contains(&name.as_str())
             || name
                 .strip_prefix("f_rest_")
                 .is_some_and(|i| !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit()));
@@ -109,9 +113,11 @@ fn read_header(bytes: &[u8]) -> Result<Header, CoreError> {
             rest += 1;
         }
     }
-    for name in NAMED {
-        if !columns.contains_key(name) {
-            return Err(CoreError::Keys(name.to_owned()));
+    let has_normals = NORMALS.iter().any(|name| columns.contains_key(*name));
+    let normals: &[&str] = if has_normals { &NORMALS } else { &[] };
+    for name in NAMED.iter().chain(normals) {
+        if !columns.contains_key(*name) {
+            return Err(CoreError::Keys((*name).to_owned()));
         }
     }
     for i in 0..rest {
@@ -133,11 +139,11 @@ fn read_header(bytes: &[u8]) -> Result<Header, CoreError> {
 /// time center 0, duration 1 and velocity 0; position (x, y, z); scale exp(scale_i);
 /// opacity the sigmoid of the logit, clamped as a checkpoint's; SH from `f_dc_*` and the
 /// channel-major `f_rest_*`, K = 1 + (count of `f_rest`)/3, which must be (L+1)² for
-/// L ∈ 0–3 (E-FILE-SH); the normals ignored; the background black; the producer the first
-/// `comment` line, else empty. Only the binary little-endian format with one `vertex`
-/// element of float32 properties named as openftgs's `write_ply` names them (in any order)
-/// is read (Q-35). The model is then validated and its rotations normalized with the
-/// canonical sign; `identity` is the SHA-256 of `bytes` (D-40).
+/// L ∈ 0–3 (E-FILE-SH); the normals, all three or none, ignored; the background black; the
+/// producer the first `comment` line, else empty. Only the binary little-endian format with
+/// one `vertex` element of float32 properties named as openftgs's `write_ply` names them (in
+/// any order) is read (Q-35). The model is then validated and its rotations normalized with
+/// the canonical sign; `identity` is the SHA-256 of `bytes` (D-40).
 pub fn read_ply(bytes: &[u8]) -> Result<Model, CoreError> {
     let (identity, model) = rayon::join(|| sha256(bytes), || decode(bytes));
     let mut model = model?;
