@@ -11,11 +11,13 @@ pub mod audio;
 // Q-443: a private module after `governor` and before `plugin`.
 mod benchmark;
 pub mod capture;
+pub mod clip_import;
 pub mod desktop_input;
 mod desktop_log;
 mod exit_wait;
 pub mod governor;
 pub mod headless;
+mod headless_error;
 pub mod intent;
 pub mod library;
 pub mod manipulate;
@@ -32,6 +34,8 @@ pub use headless::{
     BenchReport, HeadlessError, cmd_bench, cmd_bench_on, cmd_export, cmd_import, cmd_info,
     cmd_render, cmd_render_stereo, cmd_validate, compare_bench_file, exit_code,
 };
+// §2.1 `ftgsxr_app::clip_import`.
+pub use clip_import::{ImportObject, ImportOptions, ImportReport, import_frames};
 // §2.1 `ftgsxr_app::desktop_input`; Q-197: `KeyMap`'s methods.
 pub use desktop_input::{DesktopInputPlugin, KeyMap};
 // §2.1 `ftgsxr_app::governor`; Q-153, Q-178: the knobs, the ladders and the pure step.

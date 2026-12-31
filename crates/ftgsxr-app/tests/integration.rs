@@ -83,3 +83,4 @@ mod u33_import_export;
 mod u33_info;
 mod u33_validate;
 mod u34_headless_error_catalog;
+mod u46_import_frames;
