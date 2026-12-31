@@ -93,7 +93,7 @@ The fixture tools in `tools/fixtures/` (spec §2.7):
 
 | Variable | What it sets |
 | --- | --- |
-| `OPENFTGS_REPO` | The openftgs clone. `train_tiny.sh` requires it and runs its `.venv`; the Python scripts run under that `.venv`'s Python and record the clone's commit. |
+| `OPENFTGS_REPO` | The clone of [openftgs-plus](https://github.com/samaust/openftgs-plus), the owner's fork of openftgs. `train_tiny.sh` requires it and runs its `.venv`; the Python scripts run under that `.venv`'s Python and record the clone's commit. |
 | `OPENFTGS_DATASETS` | The datasets directory, as above; `train_tiny.sh` requires it and reads the openftgs-synth dataset in `synth/`. |
 | `XR_FIXTURES` | Where `train_tiny.sh` writes the trained models. Default `$OPENFTGS_DATASETS/xr-fixtures`. |
 | `THREADS` | The CPU threads of every `train_tiny.sh` command. Default 3. |

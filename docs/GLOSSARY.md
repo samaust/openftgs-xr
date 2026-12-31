@@ -997,7 +997,7 @@ A GitHub issue labelled `q-n` that carries Q-n material: a decision issue titled
 _Avoid_: question issue, spec question, the `question` label (GitHub's generic one)
 
 **Allowed source**:
-Anything the implementer may read: papers, the papers they cite and general Gaussian-splatting literature; the openftgs repository, in the local clone at `$OPENFTGS_REPO`; the openftgs-synth dataset's data files and listed documents; the source code and documentation of third-party software under a permissive license that allows commercial use, and the documentation of the rest. CLAUDE.md
+Anything the implementer may read: papers, the papers they cite and general Gaussian-splatting literature; the openftgs-plus repository, the owner's fork of openftgs, in the local clone at `$OPENFTGS_REPO`, and openftgs itself; the openftgs-synth dataset's data files and listed documents; the source code and documentation of third-party software under a permissive license that allows commercial use, and the documentation of the rest. CLAUDE.md
 _Avoid_: reference, dependency docs, whitelist
 
 **Forbidden source**:
