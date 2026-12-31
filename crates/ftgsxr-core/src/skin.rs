@@ -7,7 +7,7 @@ use glam::{DAffine3, DQuat, DVec3, Quat, Vec3};
 use rayon::prelude::*;
 
 use crate::types::model::percentile_box;
-use crate::types::skin::ROTATION_ONE;
+use crate::types::skin::{ROTATION_ONE, U16_MAX};
 use crate::types::{Aabb, BonePose, Skin, Trim};
 
 /// The norm under which a blended quaternion gives no rotation (E19).
@@ -199,7 +199,7 @@ fn bone_position(skin: &Skin, i: usize) -> DVec3 {
     let k = skin.position[i];
     DVec3::from_array(std::array::from_fn(|a| {
         let [lo, hi] = skin.position_bounds[a].map(f64::from);
-        lo + (hi - lo) * f64::from(k[a]) / 65535.0
+        lo + (hi - lo) * f64::from(k[a]) / U16_MAX
     }))
 }
 

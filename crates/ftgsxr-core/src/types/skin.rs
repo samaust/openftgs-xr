@@ -12,6 +12,9 @@ pub(crate) const MAX_OBJECTS: usize = 64;
 pub(crate) const MAX_BONES: u32 = 256;
 /// The integer a `bone_rotation` component of 1 is stored as (§1.2).
 pub(crate) const ROTATION_ONE: f64 = 32767.0;
+/// The largest 16-bit code of a position: an unsigned value k over [lo, hi] means
+/// lo + (hi − lo)·k/65535 (§1.2).
+pub(crate) const U16_MAX: f64 = 65535.0;
 
 /// One separately animated part of a skinned clip (§1.2, D-64): its primitives and its
 /// bones follow those of the objects before it.

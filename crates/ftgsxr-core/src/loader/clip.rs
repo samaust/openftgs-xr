@@ -13,7 +13,7 @@ use super::exchange::{check_format, finish, required};
 use super::{SAFETENSORS_PREFIX, header_len, map_rows, sha256};
 use crate::skin::{BoxRow, clip_boxes};
 use crate::types::model::PARALLEL_ROWS;
-use crate::types::skin::{check_bounds, check_objects, pairs};
+use crate::types::skin::{U16_MAX, check_bounds, check_objects, pairs};
 use crate::types::{
     Aabb, ClipObject, CoreError, Model, ModelInfo, ModelKind, RenderConventions, Skin, TimeSpan,
     Trim,
@@ -165,6 +165,12 @@ pub(super) fn check_header(header: &Metadata) -> Result<Header, CoreError> {
         u32::try_from(f).map_err(|_| CoreError::Shape(format!("bone_position has {f} frames")))?;
     check_objects(&objects, n, b)?;
 
+    let time_unit = required(&meta, "time_unit")?.to_owned();
+    // Q-485
+    if time_unit != "s" {
+        return Err(CoreError::Value(format!("time_unit is {time_unit}, not s")));
+    }
+
     let conventions = match meta.get("render_conventions") {
         None => Ok(RenderConventions::default()),
         Some(json) => RenderConventions::from_json(json),
@@ -176,7 +182,7 @@ pub(super) fn check_header(header: &Metadata) -> Result<Header, CoreError> {
         time: TimeSpan {
             tau0,
             tau1: tau0 + f64::from(frames - 1) / frame_rate,
-            time_unit: required(&meta, "time_unit")?.to_owned(),
+            time_unit,
         },
         frame_rate,
         position_bounds,
@@ -501,7 +507,6 @@ pub fn write_clip(model: &Model) -> Result<Vec<u8>, CoreError> {
 // §1.2's codes: an unsigned value k of b bits over [lo, hi] means lo + (hi − lo)·k/(2ᵇ − 1).
 
 const U8_MAX: f64 = 255.0;
-const U16_MAX: f64 = 65535.0;
 
 /// The values three codes stand for.
 fn dequantize(k: [u32; 3], bounds: &Bounds, max: f64) -> [f64; 3] {

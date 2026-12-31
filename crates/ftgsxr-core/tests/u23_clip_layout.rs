@@ -88,7 +88,7 @@ fn u23_another_model_has_no_skin() {
 fn u23_a_clips_static_bytes() {
     let m = clip();
     let order: Vec<u32> = (0..m.len() as u32).collect();
-    // §1.12: 68 bytes per Gaussian in float32 storage and 46 in half precision.
+    // §1.12: 68 bytes per primitive in float32 storage and 46 in half precision.
     for (half, per) in [(HalfFields::default(), 68), (HALF, 46)] {
         let opts = options(half);
         let estimate = memory_estimate(400, 0, &opts, false, true);

@@ -269,7 +269,7 @@ fn u45_a_blend_that_vanishes_takes_the_first_bone() {
 }
 
 /// The committed clip at the times of R-23, between frames and past the last one too, against
-/// the Gaussians `tools/fixtures/make_clip_renders.py` posed for openftgs from E19's text.
+/// the primitives `tools/fixtures/make_clip_renders.py` posed for openftgs from E19's text.
 #[test]
 fn u45_the_committed_clip_as_the_script_poses_it() {
     let clip = open_model(&fixtures_dir().join("clip/two.safetensors")).unwrap();

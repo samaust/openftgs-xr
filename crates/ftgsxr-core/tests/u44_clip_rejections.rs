@@ -239,6 +239,12 @@ fn u44_metadata_numbers() {
     }
 }
 
+// Q-485: §1.2's frame rate is in frames per second, so τ is in seconds.
+#[test]
+fn u44_another_time_unit() {
+    header_fault(base().meta("time_unit", "ms"), "E-FILE-VALUE");
+}
+
 #[test]
 fn u44_bounds() {
     for key in [

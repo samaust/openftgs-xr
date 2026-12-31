@@ -139,9 +139,15 @@ fn assert_written(a: &Model, b: &Model) {
         assert!((p - q).abs() <= 1.0 / 255.0, "opacity {p} ≠ {q}");
     }
     for (p, q) in a.rotation.iter().zip(&b.rotation) {
-        // One 10-bit step is 0.0014 per component.
+        // One 10-bit step, √2/1023, per component; q and −q are one rotation.
         let dot: f32 = p.iter().zip(q).map(|(x, y)| x * y).sum();
-        assert!(dot.abs() >= 1.0 - 1e-5, "rotation {p:?} ≠ {q:?}");
+        for (x, y) in p.iter().zip(q) {
+            let far = (x - dot.signum() * y).abs();
+            assert!(
+                far <= std::f32::consts::SQRT_2 / 1023.0,
+                "rotation {p:?} ≠ {q:?}"
+            );
+        }
     }
     // The boxes follow the positions and the scales.
     assert!(apart(&sa.model_bounds, &sb.model_bounds) <= 2e-3);
