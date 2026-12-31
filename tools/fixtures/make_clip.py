@@ -6,7 +6,9 @@ Writes, under tests/fixtures/clip/:
   table by the code below, not by the player's `write_clip`, so that U-43 checks the reader
   against an independent writer;
 - walker/frame_000.ply … frame_008.ply and ball/…: the clip's own values posed by E19 at every
-  frame, one folder per object, as §1.7's `--object` form reads them.
+  frame, one folder per object, as §1.7's `--object` form reads them;
+- index.json and index.html: the clip listed as the player's `ftgsxr-index` (§1.11) and as an
+  HTML page with one link, which says nothing of the file's kind (I-25).
 
 "walker" is a column of three bones that bends, turns and changes size; "ball" has one bone,
 crosses in front of it and spins. The rest frame is the middle one, as §1.7 step 2 says. Some of
@@ -16,6 +18,7 @@ through, and one Gaussian of the walker is at opacity 0, which E10 must not coun
 It needs numpy and safetensors, not openftgs, and shares no code with the Rust workspace.
 """
 
+import hashlib
 import json
 import struct
 from pathlib import Path
@@ -323,6 +326,21 @@ def check_rest(clip: Clip) -> None:
     assert np.array_equal(scale, clip.scale)
 
 
+def write_listings() -> None:
+    clip = (CLIP_DIR / "two.safetensors").read_bytes()
+    entry = {
+        "name": "two",
+        "path": "two.safetensors",
+        "kind": "ftgsxr-clip",
+        "size": len(clip),
+        "sha256": hashlib.sha256(clip).hexdigest(),
+    }
+    index = {"format": "ftgsxr-index", "version": 1, "entries": [entry]}
+    (CLIP_DIR / "index.json").write_text(json.dumps(index, indent=2) + "\n", encoding="utf-8")
+    page = '<!DOCTYPE html>\n<title>clip</title>\n<a href="two.safetensors">two.safetensors</a>\n'
+    (CLIP_DIR / "index.html").write_text(page, encoding="utf-8")
+
+
 def main() -> None:
     CLIP_DIR.mkdir(parents=True, exist_ok=True)
     tensors, metadata = make()
@@ -332,6 +350,7 @@ def main() -> None:
         metadata[key] = json.dumps(box.astype(np.float32).astype(float).tolist())
     write_clip(CLIP_DIR / "two.safetensors", tensors, metadata)
     write_frames(clip)
+    write_listings()
     print(f"clip: {len(clip.position)} Gaussians, {len(clip.center)} bones, {FRAMES} frames")
 
 

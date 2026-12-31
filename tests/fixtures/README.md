@@ -201,8 +201,10 @@ package versions, a rerun changes none.
   nine frames, `walker` (three bones, a changing size) and `ball` (one bone), written by
   `tools/fixtures/make_clip.py` from §1.2's table and not by the player's writer (U-43);
   `clip/walker/frame_NNN.ply`, `clip/ball/frame_NNN.ply`: the same animation as PLY frames, one
-  folder per object, posed from the clip's own values by that script's E19 (U-46). It is
-  synthetic because actionmeshv2's outputs are limited to noncommercial research (§2.7).
+  folder per object, posed from the clip's own values by that script's E19 (U-46);
+  `clip/index.json`, `clip/index.html`: the clip listed as an index and as a plain page (I-25).
+  The clip is synthetic because actionmeshv2's outputs are limited to noncommercial research
+  (§2.7).
 - `probes/R23_clip`, `probes/R24_clip_and_probe` (`.safetensors`, `.request.json`,
   `.renders.safetensors`): the clip of `clip/two.safetensors` posed by `make_clip_renders.py`
   with E19 at each of the request's times, one short-lived copy of its Gaussians per time, alone

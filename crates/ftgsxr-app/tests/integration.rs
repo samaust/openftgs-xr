@@ -57,6 +57,8 @@ mod i20_drop;
 mod i21_net_index;
 mod i23_trim;
 mod i24_trim_handles;
+mod i25_clip_library;
+mod i26_clip_group;
 mod keymap_names;
 mod library_first_run;
 mod library_refresh;

@@ -9,7 +9,7 @@ use bevy::ecs::prelude::*;
 use bevy::math::{EulerRot, Quat};
 use bevy::transform::components::Transform;
 use bevy_egui::{EguiContext, PrimaryEguiContext, egui};
-use ftgsxr_core::{EndRule, LoopMode, PlayState, Preset};
+use ftgsxr_core::{EndRule, LoopMode, ModelInfo, ModelKind, PlayState, Preset};
 use ftgsxr_io::{EntryKind, SourceSpec, Url};
 use ftgsxr_render::{
     Colormap, RenderMode, SplatAsset, SplatBounds, SplatMode, SplatModel, SplatTime, SplatTrim,
@@ -524,6 +524,16 @@ fn kind_index(k: EntryKind) -> Option<usize> {
     }
 }
 
+/// A skinned clip's kind, duration and frame count (§1.5 Library); `None` for any other
+/// model.
+fn clip_text(info: &ModelInfo) -> Option<String> {
+    let ModelKind::Clip { frames, .. } = info.kind else {
+        return None;
+    };
+    let seconds = info.time.span() / info.time.rate_per_second().unwrap_or(1.0);
+    Some(format!("clip, {seconds:.3} s, {frames} frames"))
+}
+
 /// Library: the sources, the filters, the entries with their states.
 fn library_tab(
     world: &mut World,
@@ -619,6 +629,9 @@ fn library_tab(
         }
         ui.horizontal_wrapped(|ui| {
             ui.add(egui::Label::new(&e.entry.name).wrap());
+            if let Some(text) = e.info.as_ref().and_then(clip_text) {
+                ui.label(text);
+            }
             match &e.state {
                 EntryState::Listed => {
                     if button(ui, "Load", out, hv) {
@@ -701,6 +714,8 @@ fn scene_tab(world: &mut World, ui: &mut egui::Ui, out: &mut Vec<Out>, hv: &mut 
     )>();
     // E17: each loaded instance's trim, boxes and untrimmed B_m, for its trim row.
     let mut trims = std::collections::HashMap::new();
+    // §1.5 Several objects as one group: a clip's objects, by their names and counts.
+    let mut objects = std::collections::HashMap::new();
     let mut tq = world.query::<(
         Entity,
         &SplatModel,
@@ -716,6 +731,12 @@ fn scene_tab(world: &mut World, ui: &mut egui::Ui, out: &mut Vec<Out>, hv: &mut 
                     untrimmed: a.bounds,
                 };
                 trims.insert(e, info);
+                let lines: Vec<String> = a
+                    .objects()
+                    .iter()
+                    .map(|o| format!("{}: {} Gaussians", o.name, o.gaussians))
+                    .collect();
+                objects.insert(e, lines);
             }
         }
     }
@@ -743,6 +764,9 @@ fn scene_tab(world: &mut World, ui: &mut egui::Ui, out: &mut Vec<Out>, hv: &mut 
                 ui.colored_label(ui.visuals().warn_fg_color, "extrapolating");
             }
         });
+        for line in objects.get(&e).into_iter().flatten() {
+            ui.add(egui::Label::new(line).wrap());
+        }
         let mut visible = vis != Some(&Visibility::Hidden);
         if ui.checkbox(&mut visible, "Visible").changed() {
             out.push(Out::Intent(Intent::Instance {
@@ -1768,6 +1792,28 @@ mod tests {
         rects.iter().any(|(r, f)| *f == fill && r.contains(at))
     }
 
+    // I-26 (§1.5 Several objects as one group, Q-479): the Scene tab lists a clip's objects
+    // with their names and counts, under its one instance.
+    #[test]
+    fn scene_tab_lists_a_clips_objects() {
+        let path = fixtures_dir().join("clip/two.safetensors");
+        let bytes = ftgsxr_io::ModelBytes::Owned(std::fs::read(path).unwrap());
+        let opts = ftgsxr_core::GpuLayoutOptions::default();
+        let clip = ftgsxr_render::load_splat_asset(&bytes, None, &opts, None).unwrap();
+        let mut world = World::new();
+        let mut assets = bevy::asset::Assets::<super::SplatAsset>::default();
+        let handle = assets.add(clip);
+        world.insert_resource(assets);
+        let e = instance(&mut world, RenderMode::Splats, false);
+        world.entity_mut(e).insert(super::SplatModel(handle));
+        instance(&mut world, RenderMode::Splats, false);
+        let ctx = egui::Context::default();
+        let (texts, _) = frame(&ctx, &mut world, Vec::new(), scene_tab);
+        let drawn = |line: &str| texts.iter().filter(|(t, _)| t == line).count();
+        assert_eq!(drawn("walker: 300 Gaussians"), 1, "{texts:?}");
+        assert_eq!(drawn("ball: 100 Gaussians"), 1);
+    }
+
     // #426: §1.5's render modes include hidden, and §1.7 Panels puts the mode in the
     // Scene tab beside visibility: the tab offers Hidden, which sets the mode alone.
     #[test]
@@ -1818,7 +1864,7 @@ mod tests {
         .unwrap();
         let b = asset.bounds;
         if !world.contains_resource::<Assets<SplatAsset>>() {
-            world.insert_resource(Assets::<SplatAsset>::default());
+            world.insert_resource(Assets::<super::SplatAsset>::default());
         }
         let h = world.resource_mut::<Assets<SplatAsset>>().add(asset);
         let mut ec = world.entity_mut(e);
@@ -2166,6 +2212,21 @@ mod tests {
     ) -> (Vec<(String, egui::Rect)>, Vec<Out>) {
         let (texts, _, out) = library_frame_shapes(ctx, world, width, events);
         (texts, out)
+    }
+
+    // I-25 (§1.5 Library): a clip's row shows its kind, duration and frame count.
+    #[test]
+    fn library_tab_shows_a_clips_kind_duration_and_frames() {
+        let mut world = library_with(crate::library::EntryState::Listed);
+        let bytes = std::fs::read(fixtures_dir().join("clip/two.safetensors")).unwrap();
+        let n = u64::from_le_bytes(bytes[..8].try_into().unwrap()) as usize;
+        let info = read_info(&bytes[8..8 + n], bytes.len() as u64).unwrap();
+        world.resource_mut::<crate::library::Library>().entries[0].info = Some(info);
+        let (texts, _) = library_frame(&font_context(), &mut world, 400.0, Vec::new());
+        assert!(
+            texts.iter().any(|(t, _)| t == "clip, 1.000 s, 9 frames"),
+            "{texts:?}"
+        );
     }
 
     /// `library_frame`, with every painted shape's visual bounds as well (the frames of
