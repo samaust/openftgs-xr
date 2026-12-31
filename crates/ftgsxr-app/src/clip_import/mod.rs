@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! PLY frames to a skinned clip (§1.7 Importing frames; D-61, D-65): one folder of frames
-//! per object, checked, turned into bones and weights, and written as an `ftgsxr-clip`.
+//! per object, checked, merged down when asked to, turned into bones and weights, and written
+//! as an `ftgsxr-clip`.
 //!
 //! The frames are read one at a time, in three passes: the checks and the sample, the
 //! weights, and the errors of the clip as written.
@@ -9,6 +10,8 @@
 mod bones;
 mod frames;
 mod math;
+mod merge;
+mod neighbours;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -21,6 +24,7 @@ use ftgsxr_core::{
 
 use self::bones::{Bones, Influence, SAMPLE, SEED, Weights};
 use self::math::{Rng, par_map};
+use self::merge::{Merge, merge, shares};
 use crate::capture::write_atomic;
 use crate::headless_error::{HeadlessError, core_input};
 
@@ -98,9 +102,18 @@ pub fn import_frames(
         }
     }
 
+    let mut ends = Vec::new();
+    for paths in &folders {
+        ends.push(Ends::read(paths)?);
+    }
+    let counts: Vec<usize> = ends.iter().map(|e| e.rest.len()).collect();
+    let kept = match opts.max_gaussians {
+        Some(most) => shares(&counts, most),
+        None => counts,
+    };
     let mut parts = Vec::new();
-    for (object, paths) in objects.iter().zip(folders) {
-        parts.push(Part::read(object, paths)?);
+    for (((object, paths), ends), kept) in objects.iter().zip(folders).zip(ends).zip(kept) {
+        parts.push(Part::read(object, paths, ends, kept)?);
     }
     let mut fitted = Vec::new();
     for part in &parts {
@@ -146,17 +159,44 @@ fn check_arguments(objects: &[ImportObject], opts: &ImportOptions) -> Result<(),
     if !(opts.fps.is_finite() && opts.fps > 0.0) {
         return fail(format!("the frame rate must be above 0, not {}", opts.fps));
     }
+    if let Some(most) = opts.max_gaussians.filter(|&most| most < objects.len()) {
+        let n = objects.len();
+        return fail(format!("{most} Gaussians can't hold {n} objects"));
+    }
     Ok(())
 }
 
-/// One object's frames, checked (§1.7 step 1).
+/// An object's first and rest frames.
+struct Ends {
+    first: Model,
+    /// The middle frame (§1.7 step 2), whose values are the clip's rest values.
+    rest: Model,
+}
+
+impl Ends {
+    fn read(paths: &[PathBuf]) -> Result<Ends, HeadlessError> {
+        let path = &paths[rest_frame(paths)];
+        let first = frames::read_frame(&paths[0])?;
+        let rest = frames::read_frame(path)?;
+        frames::size_factor(path, &rest, &first, &rest)?;
+        Ok(Ends { first, rest })
+    }
+}
+
+fn rest_frame(paths: &[PathBuf]) -> usize {
+    paths.len() / 2
+}
+
+/// One object's frames, checked and merged (§1.7 steps 1 and 2).
 struct Part {
     name: String,
     bones: u16,
     paths: Vec<PathBuf>,
-    /// The middle frame (§1.7 step 2), whose values are the clip's rest values.
-    rest_frame: usize,
+    /// The Gaussians at rest, merged when there is a merge.
     rest: Model,
+    merge: Option<Merge>,
+    /// The object's height, before any merge.
+    height: f64,
     /// The size factor of each frame, 1 at the rest frame.
     factors: Vec<f64>,
     /// The positions by frame of the Gaussians the bones are fitted on, the size factor
@@ -171,21 +211,30 @@ struct Fitted {
 }
 
 impl Part {
-    fn read(object: &ImportObject, paths: Vec<PathBuf>) -> Result<Part, HeadlessError> {
-        let rest_frame = paths.len() / 2;
-        let first = frames::read_frame(&paths[0])?;
-        let rest = frames::read_frame(&paths[rest_frame])?;
-        frames::size_factor(&paths[rest_frame], &rest, &first, &rest)?;
-        let sample = Rng::new(SEED).sample(rest.len(), SAMPLE);
+    /// Checks the frames, one at a time, and keeps `kept` Gaussians.
+    fn read(
+        object: &ImportObject,
+        paths: Vec<PathBuf>,
+        ends: Ends,
+        kept: usize,
+    ) -> Result<Part, HeadlessError> {
+        let Ends { first, rest: whole } = ends;
+        let merged = (kept < whole.len()).then(|| merge(&whole, kept));
+        let (rest, merge) = match merged {
+            Some((rest, merge)) => (Some(rest), Some(merge)),
+            None => (None, None),
+        };
+        let n = rest.as_ref().unwrap_or(&whole).len();
+        let sample = Rng::new(SEED).sample(n, SAMPLE);
         let (mut factors, mut track) = (Vec::new(), Vec::new());
         for path in &paths {
             let frame = frames::read_frame(path)?;
-            let factor = frames::size_factor(path, &frame, &first, &rest)?;
-            let at = |&i: &usize| DVec3::from(frame.position[i].map(f64::from)) / factor;
-            track.push(sample.iter().map(at).collect());
+            let factor = frames::size_factor(path, &frame, &first, &whole)?;
+            let placed = placed(&frame, merge.as_ref());
+            track.push(sample.iter().map(|&i| placed[i] / factor).collect());
             factors.push(factor);
         }
-        if rest.sh_degree > 0 {
+        if whole.sh_degree > 0 {
             let dir = object.dir.display();
             eprintln!("ftgsxr: warning: {dir}: color above degree 0 is dropped");
         }
@@ -193,8 +242,9 @@ impl Part {
             name: object.name.clone(),
             bones: object.bones,
             paths,
-            rest_frame,
-            rest,
+            height: height(&whole),
+            rest: rest.unwrap_or(whole),
+            merge,
             factors,
             track,
         })
@@ -203,12 +253,16 @@ impl Part {
     /// The Gaussians' positions in frame `t`.
     fn positions(&self, t: usize) -> Result<Vec<DVec3>, HeadlessError> {
         let frame = frames::read_frame(&self.paths[t])?;
-        Ok(rows(&frame))
+        Ok(placed(&frame, self.merge.as_ref()))
     }
 
     /// Steps 3 and 4.
     fn fit(&self) -> Result<Fitted, HeadlessError> {
-        let bones = bones::fit(&self.track, self.rest_frame, usize::from(self.bones));
+        let bones = bones::fit(
+            &self.track,
+            rest_frame(&self.paths),
+            usize::from(self.bones),
+        );
         let at_rest = rows(&self.rest);
         let mut weights = Weights::new(&bones, &at_rest);
         for t in bones::weight_frames(self.paths.len()) {
@@ -225,7 +279,6 @@ impl Part {
     // Q-483
     fn report(&self, clip: &Model, first: usize) -> Result<ImportReport, HeadlessError> {
         let skin = clip.skin.as_ref().expect("invariant: a clip has bones");
-        let height = height(&self.rest);
         let mut errors = Errors::default();
         for t in 0..self.paths.len() {
             let goals = self.positions(t)?;
@@ -235,7 +288,7 @@ impl Part {
                 let rest = clip.position[row].into();
                 let turn = quat_from_wxyz(clip.rotation[row]);
                 let (p, _) = skinned(skin, row, rest, turn, &poses);
-                (goals[i].distance(p.as_dvec3()) / height) as f32
+                (goals[i].distance(p.as_dvec3()) / self.height) as f32
             });
             distances.into_iter().for_each(|e| errors.add(e));
         }
@@ -247,6 +300,15 @@ impl Part {
             p99: errors.percentile(0.99),
             max: errors.max,
         })
+    }
+}
+
+/// Where a frame puts the object's Gaussians, merged when there is a merge.
+fn placed(frame: &Model, merge: Option<&Merge>) -> Vec<DVec3> {
+    let rows = rows(frame);
+    match merge {
+        Some(merge) => merge.positions(&rows),
+        None => rows,
     }
 }
 

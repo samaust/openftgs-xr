@@ -5,15 +5,18 @@
 //! size) and `clip/ball` (one bone) become a clip within 0.2 % of the object's height;
 //! frames with another count, color or single scale are refused and nothing is written; the
 //! same frames give the same bytes; frames whose values were rounded are the same Gaussians.
+//! Merging holds the count asked for (Q-481), and each rule of Q-484 has its case; the
+//! command line's own are in `ftgsxr-desktop`'s tests.
 
 use std::path::{Path, PathBuf};
 
 use crate::support::scratch;
 use ftgsxr_app::{
-    HeadlessError, ImportObject, ImportOptions, ImportReport, exit_code, import_frames,
+    HeadlessError, ImportObject, ImportOptions, ImportReport, QualityTier, cmd_export, cmd_render,
+    cmd_validate, exit_code, import_frames,
 };
 use ftgsxr_core::{Model, ModelKind, bones_at, open_model, quat_from_wxyz, read_ply, skinned};
-use ftgsxr_testkit::fixtures_dir;
+use ftgsxr_testkit::{fixtures_dir, layer_messages};
 
 const OPTIONS: ImportOptions = ImportOptions {
     fps: 8.0,
@@ -209,4 +212,137 @@ fn u46_rounded_colors_and_opacities_are_accepted() {
     });
     let reports = import_frames(&[o], &dir.join("out.safetensors"), &OPTIONS).unwrap();
     reports.iter().for_each(assert_close);
+}
+
+// Q-481, §1.7 step 2: the clip holds the count asked for, shared by the objects' counts, and
+// its bones carry the merged Gaussians as closely.
+#[test]
+fn u46_a_merged_import_holds_the_count_and_stays_close() {
+    let dir = fresh("u46_merged");
+    for (most, shares) in [(200, [150, 50]), (90, [68, 22]), (400, [300, 100])] {
+        let out = dir.join(format!("{most}.safetensors"));
+        let options = ImportOptions {
+            max_gaussians: Some(most),
+            ..OPTIONS
+        };
+        let reports = import_frames(&[walker(), ball()], &out, &options).unwrap();
+        assert_eq!(reports.iter().map(|r| r.n).collect::<Vec<_>>(), shares);
+        reports.iter().for_each(assert_close);
+        assert_eq!(open_model(&out).unwrap().len(), most);
+    }
+}
+
+/// An import refused before anything is written: its code.
+fn refused(objects: &[ImportObject], options: &ImportOptions, out: &Path) -> HeadlessError {
+    let e = import_frames(objects, out, options).expect_err("refused");
+    assert_eq!(exit_code(&e), 2, "{e}");
+    assert!(!out.exists(), "no file is written");
+    e
+}
+
+// Q-484: the limits on the arguments, checked before any frame is read (the folder named
+// doesn't exist).
+#[test]
+fn u46_arguments_out_of_their_limits_are_refused_before_a_frame_is_read() {
+    let dir = fresh("u46_arguments");
+    let out = dir.join("out.safetensors");
+    let absent = |name: &str, bones| object(name, dir.join("absent"), bones);
+    let many: Vec<ImportObject> = (0..65).map(|i| absent(&i.to_string(), 1)).collect();
+    let one = [absent("a", 128)];
+    let fps = |fps| ImportOptions {
+        fps,
+        max_gaussians: None,
+    };
+    let few = ImportOptions {
+        fps: 8.0,
+        max_gaussians: Some(0),
+    };
+    for (objects, options, text) in [
+        (&[][..], OPTIONS, "1 to 64 objects"),
+        (&many[..], OPTIONS, "1 to 64 objects"),
+        (&[absent("", 3)][..], OPTIONS, "no object name"),
+        (
+            &[absent("a", 3), absent("a", 3)][..],
+            OPTIONS,
+            "two objects",
+        ),
+        (&[absent("a", 0)][..], OPTIONS, "1 to 256 bones"),
+        (&[absent("a", 257)][..], OPTIONS, "1 to 256 bones"),
+        (&one[..], fps(0.0), "above 0"),
+        (&one[..], fps(-1.0), "above 0"),
+        (&one[..], fps(f64::NAN), "above 0"),
+        (&one[..], few, "can't hold 1 objects"),
+    ] {
+        let e = refused(objects, &options, &out);
+        assert!(e.user_text().contains(text), "{e}");
+    }
+    // Within the limits, the folder is what fails.
+    let e = refused(&[absent("a", 256)], &OPTIONS, &out);
+    assert_eq!(e.code(), "E-IO");
+}
+
+// Q-484: too few frames and folders of different lengths are E-IMPORT-FRAMES naming the
+// folder; a frame that can't be read keeps its own code and names its path.
+#[test]
+fn u46_folders_and_unreadable_frames_are_refused_by_name() {
+    let dir = fresh("u46_folders");
+    let out = dir.join("out.safetensors");
+    let short = copied(&dir, |_, _| {});
+    std::fs::remove_file(short.dir.join("frame_008.ply")).unwrap();
+    let folder = short.dir.clone();
+    let result = import_frames(&[ball(), short.clone()], &out, &OPTIONS);
+    assert_refused(result, &folder, &out);
+    let broken = folder.join("frame_003.ply");
+    std::fs::write(&broken, b"ply\nformat ascii 1.0\nend_header\n").unwrap();
+    let e = refused(std::slice::from_ref(&short), &OPTIONS, &out);
+    assert_eq!(e.code(), "E-FILE-FORMAT");
+    assert!(e.user_text().contains(&*broken.to_string_lossy()), "{e}");
+    for t in 1..8 {
+        std::fs::remove_file(folder.join(format!("frame_{t:03}.ply"))).unwrap();
+    }
+    assert_refused(import_frames(&[short], &out, &OPTIONS), &folder, &out);
+}
+
+// Q-484: the frames' order is their numbers', not their names'.
+#[test]
+fn u46_frames_are_read_in_the_order_of_their_numbers() {
+    let dir = fresh("u46_order");
+    let plain = dir.join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    for t in 0..9 {
+        // "8", "9", "10", …: by name, "10" would come first.
+        let from = walker().dir.join(format!("frame_{t:03}.ply"));
+        std::fs::copy(from, plain.join(format!("{}.PLY", t + 8))).unwrap();
+    }
+    let outs = [object("walker", plain, 3), walker()].map(|o| {
+        let out = dir.join(format!("{}.safetensors", o.dir.ends_with("plain")));
+        import_frames(&[o], &out, &OPTIONS).unwrap();
+        std::fs::read(out).unwrap()
+    });
+    assert!(outs[0] == outs[1]);
+}
+
+// §1.7: `validate` reads a clip; `export` refuses it, since `ftgs-if` can't hold one.
+#[test]
+fn u46_a_clip_validates_and_is_not_exported() {
+    let clip = fixtures_dir().join("clip/two.safetensors");
+    let info = cmd_validate(std::slice::from_ref(&clip)).unwrap();
+    assert!(matches!(info[0].kind, ModelKind::Clip { .. }));
+    let out = fresh("u46_export").join("out.safetensors");
+    let e = cmd_export(&clip, &out).expect_err("refused");
+    assert_eq!((e.code(), exit_code(&e)), ("E-FILE-FORMAT", 2));
+    assert!(!out.exists());
+}
+
+// §1.7: `render` answers a request from a clip.
+#[test]
+#[ignore = "gpu"]
+fn gpu_u46_a_clip_renders() {
+    let _layer = layer_messages(); // R-16, Q-105
+    let out = fresh("u46_render").join("renders.safetensors");
+    let request = fixtures_dir().join("probes/R23_clip.request.json");
+    let clip = fixtures_dir().join("clip/two.safetensors");
+    let tier = QualityTier::by_name("conformance").unwrap();
+    cmd_render(&clip, &request, &out, tier, "0").unwrap();
+    assert!(std::fs::metadata(&out).unwrap().len() > 0);
 }
