@@ -12,6 +12,8 @@
 // the non-finite cull), E8 (the key k̄ = 2³² − 1 − bits(z), or under `Depth16` k̄₁₆ =
 // (bits(f) − bits(clamp(z, near, f))) >> s in the key's low 16 bits, D-33), E14 (the gains in linear
 // light) and E17 (the trim's closed test on μx(τ) in model space, after E3's, Q-373).
+// The `_clip` entry points draw a skinned clip: E19 (the moved position, the rotation and
+// the scaled size from the row's four bones) in place of E1 and E2.
 // Every E6 and E7 constant comes from the model's uniform block (D-39). E6's projection is
 // `projection.wgsl`'s, prepended to this file (`passes.rs`'s `cull_source`).
 //
@@ -101,11 +103,22 @@ struct Frame {
     key16: vec4<u32>,
 }
 
+// One bone at τ (E19, `passes.rs`'s `bone_block`), 32 bytes in whole vec4 words (#226).
+struct Bone {
+    // r_b, a unit quaternion (x, y, z, w).
+    turn: vec4<f32>,
+    // t_b − R(r_b) c_b, and its object's size factor s_o.
+    offset_size: vec4<f32>,
+}
+
 // 0 per view (48-byte records), 1 shared center (64), 2 shared center with half Σ^S (48).
 override RECORD_MODE: u32 = 0u;
 
 // E8's key: 0 k̄ (`Depth32`), 1 k̄₁₆ (`Depth16`, D-33).
 override KEY16: u32 = 0u;
+
+// The norm under which a blended quaternion gives no rotation (E19).
+const MIN_BLEND: f32 = 1e-6;
 
 const FLAG_TRANSFORM: u32 = 1u;
 const FLAG_COUNT_ACTIVE: u32 = 2u;
@@ -160,6 +173,12 @@ const SH_C33: f32 = 0.5900435899266435;
 @group(0) @binding(13) var<storage, read> sh5: array<u32>;
 @group(0) @binding(14) var<storage, read> sh6: array<u32>;
 @group(0) @binding(15) var<storage, read> sh7: array<u32>;
+
+// A skinned clip's own arrays, in the places of `time_center` and `velocity` (§2.4), read by
+// the `_clip` entry points alone; `duration`'s place is bound and not read.
+// Per row (`GpuArrays::skin`): b₁ | b₂ << 16, b₃ | b₄ << 16, then the four weights as bytes.
+@group(0) @binding(2) var<storage, read> skin: array<u32>;
+@group(0) @binding(4) var<storage, read> bones: array<Bone>;
 
 @group(1) @binding(0) var<storage, read_write> records: array<u32>;
 @group(1) @binding(1) var<storage, read_write> keys: array<u32>;
@@ -286,19 +305,74 @@ fn quat_matrix(q_raw: vec4<f32>) -> mat3x3<f32> {
     );
 }
 
-// Σ^S = s² R_m R(q) diag(a)² R(q)ᵀ R_mᵀ (E5).
-fn stage_covariance(row: u32) -> mat3x3<f32> {
+// The row's stored rotation, (w, x, y, z).
+fn row_rotation(row: u32) -> vec4<f32> {
     let r = 4u * row;
-    let rq = quat_matrix(vec4<f32>(rotation_at(r), rotation_at(r + 1u), rotation_at(r + 2u), rotation_at(r + 3u)));
+    return vec4<f32>(rotation_at(r), rotation_at(r + 1u), rotation_at(r + 2u), rotation_at(r + 3u));
+}
+
+fn row_scale(row: u32) -> vec3<f32> {
     let s = 3u * row;
-    let a = vec3<f32>(scale_at(s), scale_at(s + 1u), scale_at(s + 2u));
-    let m = inst.rotation * rq * mat3x3<f32>(
+    return vec3<f32>(scale_at(s), scale_at(s + 1u), scale_at(s + 2u));
+}
+
+// Σ^S = s² R_m R(q) diag(a)² R(q)ᵀ R_mᵀ (E5).
+fn stage_covariance(q: vec4<f32>, a: vec3<f32>) -> mat3x3<f32> {
+    let m = inst.rotation * quat_matrix(q) * mat3x3<f32>(
         vec3<f32>(a.x, 0.0, 0.0),
         vec3<f32>(0.0, a.y, 0.0),
         vec3<f32>(0.0, 0.0, a.z),
     );
     let cov = m * transpose(m);
     return cov * (inst.scale * inst.scale);
+}
+
+// A clip row at τ (E19): μx(τ) with σ_eff, the opacity at every τ, its rotation as
+// `quat_matrix` takes it, and s_o.
+struct Skinned {
+    t: Temporal,
+    rotation: vec4<f32>,
+    size: f32,
+}
+
+// v turned by the unit quaternion q = (x, y, z, w).
+fn turned(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
+    return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+}
+
+// E19 from the instance's bones at τ.
+fn skinned(row: u32) -> Skinned {
+    let p = 3u * row;
+    let rest = vec3<f32>(position[p], position[p + 1u], position[p + 2u]);
+    let ids = vec4<u32>(skin[p] & 0xffffu, skin[p] >> 16u, skin[p + 1u] & 0xffffu, skin[p + 1u] >> 16u);
+    let weights = unpack4x8unorm(skin[p + 2u]);
+    let first = bones[ids.x];
+    var mu = vec3<f32>(0.0);
+    var turn = vec4<f32>(0.0);
+    for (var j = 0u; j < 4u; j++) {
+        let b = bones[ids[j]];
+        let w = weights[j];
+        mu += w * (turned(b.turn, rest) + b.offset_size.xyz);
+        // sgn(0) is 1.
+        turn += select(w, -w, dot(first.turn, b.turn) < 0.0) * b.turn;
+    }
+    let norm = length(turn);
+    if norm < MIN_BLEND {
+        turn = first.turn;
+    } else {
+        turn = turn / norm;
+    }
+    // The blend ⊗ q_i, both (w, v).
+    let q = row_rotation(row);
+    var s: Skinned;
+    s.rotation = vec4<f32>(
+        turn.w * q.x - dot(turn.xyz, q.yzw),
+        turn.w * q.yzw + q.x * turn.xyz + cross(turn.xyz, q.yzw),
+    );
+    s.size = first.offset_size.w;
+    s.t.mu = s.size * mu;
+    s.t.sigma_eff = opacity_at(row);
+    return s;
 }
 
 fn view_fields(c: ViewCam) -> View {
@@ -447,6 +521,36 @@ fn mark_active() {
     }
 }
 
+// Whether the row is drawn as far as τ says: E3's exact test (D-10; a NaN σ_eff falls to
+// the projection's checks), then E17's, where a row outside the trim is counted and
+// skipped (Q-373).
+fn kept(t: Temporal) -> bool {
+    if t.sigma_eff < model.alpha_skip {
+        return false;
+    }
+    mark_active();
+    if !trim_keeps(t.mu) {
+        count_trimmed();
+        return false;
+    }
+    return true;
+}
+
+// μ^S (E5).
+fn stage_position(mu: vec3<f32>) -> vec3<f32> {
+    return inst.scale * (inst.rotation * mu) + inst.translation;
+}
+
+// Q-118: whether μ^S is finite; one that is not is counted here, in `cull_splats` as in
+// `cull_centers`, not left to reach z_c through the view's rotation.
+fn finite_position(mu_s: vec3<f32>) -> bool {
+    if !finite(mu_s.x) || !finite(mu_s.y) || !finite(mu_s.z) {
+        count_non_finite();
+        return false;
+    }
+    return true;
+}
+
 @compute @workgroup_size(256)
 fn cull_splats(
     @builtin(workgroup_id) wid: vec3<u32>,
@@ -458,25 +562,39 @@ fn cull_splats(
         return;
     }
     let t = temporal(row);
-    // E3's exact test (D-10); a NaN σ_eff falls to the projection's checks.
-    if t.sigma_eff < model.alpha_skip {
+    if !kept(t) {
         return;
     }
-    mark_active();
-    // E17, after E3's test: a row outside the trim is counted and skipped (Q-373).
-    if !trim_keeps(t.mu) {
-        count_trimmed();
+    let mu_s = stage_position(t.mu);
+    if !finite_position(mu_s) {
         return;
     }
-    let mu_s = inst.scale * (inst.rotation * t.mu) + inst.translation;
-    // Q-118: a non-finite μ^S is counted here, as in `cull_centers`, not left to reach
-    // z_c through the view's rotation.
-    if !finite(mu_s.x) || !finite(mu_s.y) || !finite(mu_s.z) {
-        count_non_finite();
-        return;
-    }
-    let cov_s = stage_covariance(row);
+    splat(row, t, mu_s, stage_covariance(row_rotation(row), row_scale(row)));
+}
 
+@compute @workgroup_size(256)
+fn cull_splats_clip(
+    @builtin(workgroup_id) wid: vec3<u32>,
+    @builtin(num_workgroups) nwg: vec3<u32>,
+    @builtin(local_invocation_index) lid: u32,
+) {
+    let row = row_of(wid, nwg, lid);
+    if row == 0xffffffffu {
+        return;
+    }
+    let s = skinned(row);
+    if !kept(s.t) {
+        return;
+    }
+    let mu_s = stage_position(s.t.mu);
+    if !finite_position(mu_s) {
+        return;
+    }
+    splat(row, s.t, mu_s, stage_covariance(s.rotation, s.size * row_scale(row)));
+}
+
+// The projection of a row (E6) and its record, for either kind of model.
+fn splat(row: u32, t: Temporal, mu_s: vec3<f32>, cov_s: mat3x3<f32>) {
     if RECORD_MODE == 0u {
         let p = project(frame.views[0], mu_s, cov_s, t.sigma_eff);
         if !p.visible {
@@ -571,9 +689,6 @@ fn cull_splats(
     payloads[slot] = slot;
 }
 
-// Centers mode (Q-78): the rows that pass E3's test, at their moved positions, kept
-// when the near and far culls pass and the disc's box μ′ ± ρ is not wholly off the image
-// in any cull view; written after every splat, from slot min(splats, C) on.
 @compute @workgroup_size(256)
 fn cull_centers(
     @builtin(workgroup_id) wid: vec3<u32>,
@@ -585,18 +700,38 @@ fn cull_centers(
         return;
     }
     let t = temporal(row);
-    if t.sigma_eff < model.alpha_skip {
+    if !kept(t) {
         return;
     }
-    mark_active();
-    // Q-373
-    if !trim_keeps(t.mu) {
-        count_trimmed();
+    let p = 3u * row;
+    let speed = length(vec3<f32>(velocity_at(p), velocity_at(p + 1u), velocity_at(p + 2u)));
+    center_disc(row, t, time_center[row], speed);
+}
+
+// A clip's rows have no time center and no velocity.
+@compute @workgroup_size(256)
+fn cull_centers_clip(
+    @builtin(workgroup_id) wid: vec3<u32>,
+    @builtin(num_workgroups) nwg: vec3<u32>,
+    @builtin(local_invocation_index) lid: u32,
+) {
+    let row = row_of(wid, nwg, lid);
+    if row == 0xffffffffu {
         return;
     }
-    let mu_s = inst.scale * (inst.rotation * t.mu) + inst.translation;
-    if !finite(mu_s.x) || !finite(mu_s.y) || !finite(mu_s.z) {
-        count_non_finite();
+    let s = skinned(row);
+    if !kept(s.t) {
+        return;
+    }
+    center_disc(row, s.t, 0.0, 0.0);
+}
+
+// Centers mode (Q-78): the rows that pass E3's test, at their moved positions, kept
+// when the near and far culls pass and the disc's box μ′ ± ρ is not wholly off the image
+// in any cull view; written after every splat, from slot min(splats, C) on.
+fn center_disc(row: u32, t: Temporal, center: f32, speed: f32) {
+    let mu_s = stage_position(t.mu);
+    if !finite_position(mu_s) {
         return;
     }
     var visible = false;
@@ -630,8 +765,6 @@ fn cull_centers(
         atomicStore(&counters[OVERFLOW], 1u);
         return;
     }
-    let p = 3u * row;
-    let speed = length(vec3<f32>(velocity_at(p), velocity_at(p + 1u), velocity_at(p + 2u)));
     let dc = vec3<f32>(coeff(row, 0u, 0u), coeff(row, 0u, 1u), coeff(row, 0u, 2u)) * SH_C0 + 0.5;
     let b = slot * record_words();
     records[b] = bitcast<u32>(mu_s.x);
@@ -640,7 +773,7 @@ fn cull_centers(
     records[b + 3u] = bitcast<u32>(depth0);
     records[b + 4u] = bitcast<u32>(mean0.x);
     records[b + 5u] = bitcast<u32>(mean0.y);
-    records[b + 6u] = bitcast<u32>(time_center[row]);
+    records[b + 6u] = bitcast<u32>(center);
     records[b + 7u] = bitcast<u32>(speed);
     records[b + 8u] = pack2x16float(dc.xy);
     records[b + 9u] = pack2x16float(vec2<f32>(dc.z, t.sigma_eff));

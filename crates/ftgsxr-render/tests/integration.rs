@@ -61,6 +61,7 @@ mod r19_transmittance_bound;
 mod r20_trim_cull;
 mod r21_layer_probe;
 mod r22_depth16_bound;
+mod r23_skinned_clip;
 mod sh_ranges;
 mod shared_center_records;
 mod stereo_stats;
